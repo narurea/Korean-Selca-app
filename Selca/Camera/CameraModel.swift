@@ -28,6 +28,7 @@ final class CameraModel {
         let id = UUID()
         /// 作れなくても、保存できたことは伝える。
         let image: UIImage?
+        var probe = ""
         let isVideo: Bool
     }
 
@@ -363,8 +364,9 @@ final class CameraModel {
         do {
             let (url, firstFrame) = try await recorder.finish()
             defer { try? FileManager.default.removeItem(at: url) }
+            let probe = await Self.probe(url)
             try await PhotoSaver.saveVideo(at: url)
-            latestSaved = SavedItem(image: await Self.thumbnail(of: firstFrame), isVideo: true)
+            latestSaved = SavedItem(image: await Self.thumbnail(of: firstFrame), probe: probe, isVideo: true)
         } catch VideoRecorder.Failure.empty {
             // 最初のコマが届く前に止めたので、残すものがない。
             failure = .tooShort
@@ -393,6 +395,18 @@ final class CameraModel {
 
     private func updateLight() {
         feed.setLight(isRecording && flash && position == .back)
+    }
+
+    /// 調査用: 以前の方法で画像を作れるか。
+    private nonisolated static func probe(_ url: URL) async -> String {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.maximumSize = CGSize(width: 320, height: 320)
+        do {
+            _ = try await generator.image(at: .zero)
+            return "old way ok"
+        } catch {
+            return "old way failed: \(error as NSError)"
+        }
     }
 
     private nonisolated static func thumbnail(of frame: CIImage?) async -> UIImage? {

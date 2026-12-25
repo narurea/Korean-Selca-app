@@ -260,6 +260,7 @@ struct CameraView: View {
             .padding(12)
             .accessibilityLabel(saved.isVideo ? "保存した動画をアルバムで見る" : "保存した写真をアルバムで見る")
             .accessibilityIdentifier("camera.saved")
+            .accessibilityValue(Text(verbatim: saved.probe))
             .task(id: saved.id) {
                 guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
                 model.clearLatestSaved()
