@@ -155,10 +155,15 @@ final class SelcaUITests: XCTestCase {
     }
 
     private func choose(_ item: String, fromMenuOf identifier: String) {
-        // 遅いマシンでは、メニューが開く前に指を離した扱いにならないよう長めに押す。
-        button(identifier).press(forDuration: 3)
         let action = app.buttons[item].firstMatch
-        XCTAssert(action.waitForExistence(timeout: 10), app.debugDescription)
+        // CI(iOS 26.5)では、長押しに反応しないことがある。iOS 27.3 では再現せず、原因は分かっていない。
+        // 頻度を追えるようにログに残して、押し直す。
+        for attempt in 1...3 {
+            button(identifier).press(forDuration: 3)
+            if action.waitForExistence(timeout: 5) { break }
+            print("MISSED LONG PRESS \(identifier) attempt \(attempt)")
+        }
+        XCTAssert(action.exists, app.debugDescription)
         if item == "今の設定で上書き" { attachScreenshot("12-preset-menu") }
         action.tap()
         XCTAssert(action.waitForNonExistence(timeout: 5))
