@@ -1,0 +1,130 @@
+#if targetEnvironment(simulator)
+import CoreImage
+import UIKit
+
+/// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに流す。
+final class SimulatedCamera: CameraFeed, @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "selca.camera.simulated")
+    private var handler: (@Sendable (CIImage) -> Void)?
+    private var timer: DispatchSourceTimer?
+    private var scene: CIImage?
+    private var zoom: CGFloat = 1
+
+    func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void) {
+        lock.withLock { self.handler = handler }
+    }
+
+    func requestAccess() async -> Bool { true }
+
+    func start(position: CameraPosition) async throws {
+        let scene = Self.drawScene(position: position)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let (handler, frame) = lock.withLock { (self.handler, self.currentFrame()) }
+            if let frame { handler?(frame) }
+        }
+        lock.withLock {
+            self.scene = scene
+            self.timer?.cancel()
+            self.timer = timer
+        }
+        timer.resume()
+    }
+
+    func stop() {
+        lock.withLock {
+            timer?.cancel()
+            timer = nil
+        }
+    }
+
+    func capture(silent: Bool, flash: Bool) async throws -> CameraShot {
+        guard let frame = lock.withLock({ currentFrame() }) else { throw CameraError.captureFailed }
+        return CameraShot(image: frame, uprightRotation: 0)
+    }
+
+    func setZoom(_ factor: CGFloat) async -> CGFloat {
+        lock.withLock {
+            zoom = min(max(factor, 1), 5)
+            return zoom
+        }
+    }
+
+    func focus(at point: CGPoint) {}
+
+    private func currentFrame() -> CIImage? {
+        guard let scene, zoom > 1 else { return scene }
+        let size = CGSize(width: scene.extent.width / zoom, height: scene.extent.height / zoom)
+        let rect = CGRect(
+            x: (scene.extent.width - size.width) / 2, y: (scene.extent.height - size.height) / 2,
+            width: size.width, height: size.height
+        )
+        return scene.cropped(to: rect)
+            .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom))
+            .movedToOrigin
+    }
+
+    private static func drawScene(position: CameraPosition) -> CIImage? {
+        let size = CGSize(width: 1440, height: 1920)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            func fill(_ color: UIColor, _ path: UIBezierPath) {
+                color.setFill()
+                path.fill()
+            }
+            func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor {
+                UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+            }
+
+            let wall = CGGradient(
+                colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                colors: [rgb(236, 224, 205).cgColor, rgb(176, 160, 142).cgColor] as CFArray, locations: nil
+            )!
+            cg.drawLinearGradient(wall, start: .zero, end: CGPoint(x: 1440, y: 1500), options: .drawsAfterEndLocation)
+
+            // 窓と空
+            fill(.white, UIBezierPath(roundedRect: CGRect(x: 120, y: 160, width: 480, height: 640), cornerRadius: 16))
+            fill(rgb(122, 176, 222), UIBezierPath(rect: CGRect(x: 150, y: 190, width: 200, height: 580)))
+            fill(rgb(122, 176, 222), UIBezierPath(rect: CGRect(x: 370, y: 190, width: 200, height: 580)))
+            fill(rgb(245, 248, 250), UIBezierPath(ovalIn: CGRect(x: 170, y: 420, width: 160, height: 80)))
+            fill(rgb(245, 248, 250), UIBezierPath(ovalIn: CGRect(x: 400, y: 300, width: 150, height: 70)))
+
+            // 棚と植物
+            fill(rgb(128, 88, 58), UIBezierPath(rect: CGRect(x: 960, y: 760, width: 480, height: 36)))
+            fill(rgb(196, 98, 70), UIBezierPath(roundedRect: CGRect(x: 1120, y: 620, width: 150, height: 140), cornerRadius: 18))
+            for (dx, dy) in [(-90, -150), (0, -210), (90, -150), (-40, -90), (50, -100)] {
+                fill(rgb(74, 120, 66), UIBezierPath(ovalIn: CGRect(x: 1150 + dx, y: 560 + dy, width: 90, height: 170)))
+            }
+
+            if position == .front {
+                // 自撮りの構図。肌、髪、唇の色を確かめるための簡単な人物。
+                fill(rgb(52, 38, 34), UIBezierPath(roundedRect: CGRect(x: 420, y: 620, width: 600, height: 1000), cornerRadius: 290))
+                fill(rgb(240, 238, 234), UIBezierPath(roundedRect: CGRect(x: 230, y: 1470, width: 980, height: 620), cornerRadius: 240))
+                fill(rgb(214, 164, 138), UIBezierPath(roundedRect: CGRect(x: 630, y: 1240, width: 180, height: 300), cornerRadius: 80))
+                fill(rgb(230, 184, 158), UIBezierPath(ovalIn: CGRect(x: 510, y: 760, width: 420, height: 570)))
+                fill(rgb(52, 38, 34), UIBezierPath(ovalIn: CGRect(x: 480, y: 670, width: 480, height: 230)))
+                fill(rgb(226, 150, 138).withAlphaComponent(0.55), UIBezierPath(ovalIn: CGRect(x: 545, y: 1070, width: 110, height: 66)))
+                fill(rgb(226, 150, 138).withAlphaComponent(0.55), UIBezierPath(ovalIn: CGRect(x: 785, y: 1070, width: 110, height: 66)))
+                fill(rgb(48, 34, 32), UIBezierPath(ovalIn: CGRect(x: 592, y: 990, width: 58, height: 46)))
+                fill(rgb(48, 34, 32), UIBezierPath(ovalIn: CGRect(x: 790, y: 990, width: 58, height: 46)))
+                fill(rgb(196, 84, 88), UIBezierPath(roundedRect: CGRect(x: 666, y: 1200, width: 108, height: 38), cornerRadius: 19))
+            } else {
+                // 机とデザート。
+                fill(rgb(158, 116, 80), UIBezierPath(rect: CGRect(x: 0, y: 1280, width: 1440, height: 640)))
+                fill(rgb(246, 244, 240), UIBezierPath(ovalIn: CGRect(x: 320, y: 1360, width: 800, height: 380)))
+                fill(rgb(236, 190, 96), UIBezierPath(roundedRect: CGRect(x: 540, y: 1270, width: 360, height: 290), cornerRadius: 60))
+                fill(rgb(122, 58, 26), UIBezierPath(ovalIn: CGRect(x: 540, y: 1230, width: 360, height: 120)))
+                fill(rgb(204, 36, 48), UIBezierPath(ovalIn: CGRect(x: 670, y: 1160, width: 100, height: 100)))
+            }
+        }
+        return image.cgImage.map { CIImage(cgImage: $0) }
+    }
+}
+#endif

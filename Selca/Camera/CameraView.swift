@@ -1,0 +1,360 @@
+import SelcaEngine
+import SwiftUI
+
+struct CameraView: View {
+    private enum Panel {
+        case filters, effects
+    }
+
+    @Bindable var model: CameraModel
+    @Binding var tab: RootView.Tab
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var panel: Panel?
+    @State private var isNameVisible = false
+    @State private var pinchStart: CGFloat?
+    @State private var focusPoint: CGPoint?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.permission == .denied {
+                permissionNotice
+            } else {
+                preview
+            }
+            controls.frame(height: 216)
+        }
+        .overlay {
+            if model.isScreenLit {
+                Color.white.ignoresSafeArea()
+            }
+        }
+        .background { ScreenBrightness(isBoosted: model.isScreenLit) }
+        .task(id: scenePhase) {
+            switch scenePhase {
+            case .active: await model.start()
+            case .background: model.stop()
+            default: break
+            }
+        }
+        .onDisappear { model.stop() }
+        .alert(item: $model.failure, content: alert)
+    }
+
+    // MARK: - 映像
+
+    private var preview: some View {
+        PreviewSurfaceView(surface: model.surface)
+            .overlay { touchArea }
+            .overlay(alignment: .top) { filterName }
+            .overlay(alignment: .top) { topBar }
+            .overlay(alignment: .bottom) { zoomLabel }
+            .overlay(alignment: .bottomLeading) { savedPhoto }
+            .aspectRatio(model.aspect.widthOverHeight, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.2), value: model.aspect)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("camera.preview")
+    }
+
+    private var touchArea: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    model.focus(at: CGPoint(x: location.x / geometry.size.width, y: location.y / geometry.size.height))
+                    focusPoint = location
+                }
+                .gesture(
+                    MagnifyGesture()
+                        .onChanged { pinch in
+                            let start = pinchStart ?? model.zoom
+                            pinchStart = start
+                            Task { await model.setZoom(start * pinch.magnification) }
+                        }
+                        .onEnded { _ in pinchStart = nil }
+                )
+            if let focusPoint {
+                Circle()
+                    .strokeBorder(.white, lineWidth: 1.5)
+                    .frame(width: 64, height: 64)
+                    .position(focusPoint)
+                    .allowsHitTesting(false)
+                    .task(id: focusPoint) {
+                        guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                        self.focusPoint = nil
+                    }
+            }
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button { model.flash.toggle() } label: {
+                OverlayButtonLabel(systemImage: model.flash ? "bolt.fill" : "bolt.slash", isOn: model.flash)
+            }
+            .accessibilityLabel("フラッシュ")
+            .accessibilityValue(model.flash ? "オン" : "オフ")
+            Spacer()
+            Button { model.cycleAspect() } label: {
+                OverlayButtonLabel(text: model.aspect.label)
+            }
+            .accessibilityLabel("比率")
+            .accessibilityValue(Text(verbatim: model.aspect.label))
+            .accessibilityIdentifier("camera.aspect")
+            Spacer()
+            Button { model.silent.toggle() } label: {
+                OverlayButtonLabel(systemImage: model.silent ? "speaker.slash.fill" : "speaker.wave.2", isOn: model.silent)
+            }
+            .accessibilityLabel("静音撮影")
+            .accessibilityValue(model.silent ? "オン" : "オフ")
+            Spacer()
+            flipButton { OverlayButtonLabel(systemImage: "arrow.triangle.2.circlepath") }
+        }
+        .buttonStyle(.plain)
+        .padding(12)
+    }
+
+    @ViewBuilder
+    private var filterName: some View {
+        if isNameVisible, let filter = model.look.filter {
+            VStack(spacing: 3) {
+                Text(verbatim: filter.name).font(.system(size: 24, weight: .bold))
+                Text(verbatim: filter.caption).font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45), radius: 5)
+            .padding(.top, 84)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    private var zoomLabel: some View {
+        Button {
+            Task { await model.setZoom(1) }
+        } label: {
+            Text(verbatim: "\(model.zoom.formatted(.number.precision(.fractionLength(0...1))))x")
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.black.opacity(0.28), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 12)
+        .accessibilityLabel("ズーム")
+        .accessibilityValue(Text(model.zoom, format: .number.precision(.fractionLength(0...1))))
+        .accessibilityHint("タップで1倍に戻します")
+    }
+
+    @ViewBuilder
+    private var savedPhoto: some View {
+        if let photo = model.latestPhoto {
+            Button { tab = .album } label: {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 54, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white, lineWidth: 2) }
+            }
+            .buttonStyle(.plain)
+            .padding(12)
+            .accessibilityLabel("保存した写真をアルバムで見る")
+            .accessibilityIdentifier("camera.saved")
+            .task(id: photo) {
+                guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+                model.clearLatestPhoto()
+            }
+        }
+    }
+
+    // MARK: - 下の操作部
+
+    @ViewBuilder
+    private var controls: some View {
+        switch panel {
+        case nil:
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack {
+                    panelButton("フィルター", systemImage: "camera.filters", target: .filters)
+                    Spacer()
+                    shutter(size: 78)
+                    Spacer()
+                    panelButton("エフェクト", systemImage: "wand.and.stars", target: .effects)
+                }
+                .padding(.horizontal, 36)
+                Spacer(minLength: 0)
+                TabSwitcher(tab: $tab).padding(.bottom, 8)
+            }
+        case .filters:
+            openPanel { FilterControls(look: $model.look, thumbnails: model.thumbnails) }
+        case .effects:
+            openPanel { EffectControls(look: $model.look) }
+        }
+    }
+
+    private func openPanel(@ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 4) {
+            content().padding(.top, 10)
+            Spacer(minLength: 0)
+            HStack {
+                Button { panel = nil } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 19, weight: .medium))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("閉じる")
+                .accessibilityIdentifier("panel.close")
+                Spacer()
+                shutter(size: 60)
+                Spacer()
+                flipButton {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 19, weight: .medium))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 28)
+            .padding(.bottom, 6)
+        }
+        .task(id: model.look.filterID) { await flashFilterName() }
+    }
+
+    private func panelButton(_ title: LocalizedStringKey, systemImage: String, target: Panel) -> some View {
+        Button {
+            if target == .filters { model.refreshThumbnails() }
+            panel = target
+        } label: {
+            VStack(spacing: 7) {
+                Image(systemName: systemImage).font(.system(size: 23))
+                Text(title).font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(Theme.ink)
+            .frame(width: 72, height: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(target == .filters ? "panel.filters" : "panel.effects")
+    }
+
+    private func shutter(size: CGFloat) -> some View {
+        Button {
+            Task { await model.shoot() }
+        } label: {
+            EmptyView()
+        }
+        .buttonStyle(ShutterButtonStyle(size: size))
+        .disabled(model.isCapturing || model.permission != .granted)
+        .sensoryFeedback(.impact(weight: .light), trigger: model.isCapturing) { _, isCapturing in isCapturing }
+        .accessibilityLabel("撮影")
+        .accessibilityIdentifier("camera.shutter")
+    }
+
+    private func flipButton(@ViewBuilder label: () -> some View) -> some View {
+        Button {
+            Task { await model.flip() }
+        } label: {
+            label()
+        }
+        .accessibilityLabel("カメラを切り替える")
+        .accessibilityIdentifier("camera.flip")
+    }
+
+    private func flashFilterName() async {
+        withAnimation(.easeOut(duration: 0.15)) { isNameVisible = true }
+        guard (try? await Task.sleep(for: .seconds(1.3))) != nil else { return }
+        withAnimation(.easeIn(duration: 0.3)) { isNameVisible = false }
+    }
+
+    // MARK: - お知らせ
+
+    private var permissionNotice: some View {
+        ContentUnavailableView {
+            Label("カメラを使えません", systemImage: "camera")
+        } description: {
+            Text("設定でカメラへのアクセスを許可すると、撮影できます。")
+        } actions: {
+            Button("設定を開く", action: openSettings).buttonStyle(.borderedProminent)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func alert(for failure: CameraModel.Failure) -> Alert {
+        switch failure {
+        case .camera:
+            Alert(title: Text("カメラを起動できませんでした"), message: Text("ほかのアプリがカメラを使っていないか確認してください。"))
+        case .capture:
+            Alert(title: Text("撮影できませんでした"), message: Text("もう一度お試しください。"))
+        case .save:
+            Alert(title: Text("保存できませんでした"), message: Text("空き容量を確認して、もう一度お試しください。"))
+        case .saveDenied:
+            Alert(
+                title: Text("写真を保存できません"),
+                message: Text("設定で写真への追加を許可してください。"),
+                primaryButton: .default(Text("設定を開く"), action: openSettings),
+                secondaryButton: .cancel(Text("閉じる"))
+            )
+        }
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+    }
+}
+
+private struct ShutterButtonStyle: ButtonStyle {
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        ZStack {
+            Circle().fill(Theme.accent.opacity(0.22))
+            Circle().fill(.white).padding(size * 0.09)
+            Circle().fill(Theme.accent)
+                .padding(size * (configuration.isPressed ? 0.24 : 0.16))
+        }
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// 自撮りフラッシュの間だけ画面を最大の明るさにし、終わったら元に戻す。
+private struct ScreenBrightness: UIViewRepresentable {
+    let isBoosted: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.update(isBoosted: isBoosted, screen: view.window?.windowScene?.screen)
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.update(isBoosted: false, screen: nil)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var screen: UIScreen?
+        private var original: CGFloat?
+
+        func update(isBoosted: Bool, screen: UIScreen?) {
+            if isBoosted, original == nil, let screen {
+                self.screen = screen
+                original = screen.brightness
+                screen.brightness = 1
+            } else if !isBoosted, let original {
+                self.screen?.brightness = original
+                self.original = nil
+            }
+        }
+    }
+}
