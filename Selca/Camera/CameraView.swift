@@ -192,6 +192,8 @@ struct CameraView: View {
             }
         case .filters:
             openPanel { FilterControls(look: $model.look, thumbnails: model.thumbnails) }
+                .task(id: model.look.filterID) { await flashFilterName() }
+                .onDisappear { isNameVisible = false }
         case .effects:
             openPanel { EffectControls(look: $model.look) }
         }
@@ -225,7 +227,6 @@ struct CameraView: View {
             .padding(.horizontal, 28)
             .padding(.bottom, 6)
         }
-        .task(id: model.look.filterID) { await flashFilterName() }
     }
 
     private func panelButton(_ title: LocalizedStringKey, systemImage: String, target: Panel) -> some View {

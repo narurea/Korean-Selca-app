@@ -63,17 +63,17 @@ struct FilterControls: View {
                     Theme.surface
                 }
                 LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+                if isSelected, id != nil {
+                    Text(look.intensity, format: .number)
+                        .font(.system(size: 19, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.black.opacity(0.4))
+                }
                 Text(verbatim: name)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.bottom, 6)
-                if isSelected, id != nil {
-                    Text(look.intensity, format: .number)
-                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 3)
-                        .frame(maxHeight: .infinity)
-                }
             }
             .frame(width: 70, height: 70)
             .clipShape(RoundedRectangle(cornerRadius: 14))

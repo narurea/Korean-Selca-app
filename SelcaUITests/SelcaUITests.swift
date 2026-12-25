@@ -35,8 +35,7 @@ final class SelcaUITests: XCTestCase {
 
         // 撮って保存する。
         button("camera.shutter").tap()
-        allowPhotoAccess()
-        XCTAssert(button("camera.saved").waitForExistence(timeout: 20))
+        XCTAssert(waitAllowingPhotoAccess(for: button("camera.saved")))
         attachScreenshot("4-saved")
 
         // 開き直しても、最後のフィルターと強さが残っている。
@@ -50,8 +49,7 @@ final class SelcaUITests: XCTestCase {
 
         // アルバムから開いて編集し、別の写真として保存する。
         button("tab.album").tap()
-        allowPhotoAccess()
-        XCTAssert(button("album.photo.0").waitForExistence(timeout: 20))
+        XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
         attachScreenshot("5-album")
         button("album.photo.0").tap()
         XCTAssert(app.descendants(matching: .any)["editor.photo"].firstMatch.waitForExistence(timeout: 20))
@@ -67,16 +65,21 @@ final class SelcaUITests: XCTestCase {
         app.buttons[identifier].firstMatch
     }
 
-    /// 写真へのアクセス許可。2 回目以降の実行では出ないので、出なければ何もしない。
-    private func allowPhotoAccess() {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        guard springboard.alerts.firstMatch.waitForExistence(timeout: 6) else { return }
-        let labels = ["フルアクセスを許可", "すべての写真へのアクセスを許可", "許可", "Allow Full Access", "Allow Access to All Photos", "Allow", "OK"]
-        for label in labels where springboard.alerts.buttons[label].exists {
-            springboard.alerts.buttons[label].tap()
-            return
+    /// 目的の表示が出るまで待つ。途中で写真へのアクセス許可を求められたら許可する。
+    ///
+    /// 許可は初回にしか出ず、保存後の表示は数秒で消えるので、両方を同時に見張る。
+    private func waitAllowingPhotoAccess(for element: XCUIElement) -> Bool {
+        let alerts = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        let labels = ["フルアクセスを許可", "許可", "Allow Full Access", "Allow"]
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if element.exists { return true }
+            guard alerts.firstMatch.exists else { continue }
+            if let label = labels.first(where: { alerts.buttons[$0].firstMatch.exists }) {
+                alerts.buttons[label].firstMatch.tap()
+            }
         }
-        XCTFail("許可のボタンが見つかりません: \(springboard.alerts.buttons.allElementsBoundByIndex.map(\.label))")
+        return false
     }
 
     private func attachScreenshot(_ name: String) {
