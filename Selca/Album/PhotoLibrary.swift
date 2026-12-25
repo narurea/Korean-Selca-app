@@ -74,7 +74,17 @@ final class PhotoLibrary: NSObject {
             options.fetchLimit = 1
             let isLibrary = collection.assetCollectionSubtype == .smartAlbumUserLibrary
             guard isLibrary || PHAsset.fetchAssets(in: collection, options: options).count > 0 else { return nil }
-            return Album(id: collection.localIdentifier, title: collection.localizedTitle ?? "アルバム", collection: collection)
+            return Album(id: collection.localIdentifier, title: title(of: collection), collection: collection)
+        }
+    }
+
+    /// 標準のアルバムの名前は端末が日本語でも英語で返ることがあるので、こちらで付ける。
+    private static func title(of collection: PHAssetCollection) -> String {
+        switch collection.assetCollectionSubtype {
+        case .smartAlbumUserLibrary: "最近の項目"
+        case .smartAlbumSelfPortraits: "セルフィー"
+        case .smartAlbumFavorites: "お気に入り"
+        default: collection.localizedTitle ?? "アルバム"
         }
     }
 }
