@@ -9,7 +9,7 @@ final class SelcaUITests: XCTestCase {
     }
 
     func testShootRestoreAndEdit() {
-        app.launch()
+        launchWithDefaultSettings()
         XCTAssert(button("camera.shutter").waitForExistence(timeout: 20))
         attachScreenshot("1-camera")
 
@@ -39,8 +39,7 @@ final class SelcaUITests: XCTestCase {
         attachScreenshot("4-saved")
 
         // 開き直しても、最後のフィルターと強さが残っている。
-        app.terminate()
-        app.launch()
+        relaunch()
         button("panel.filters").tap()
         XCTAssert(button("filter.snow").waitForExistence(timeout: 20))
         XCTAssert(button("filter.snow").isSelected)
@@ -65,7 +64,7 @@ final class SelcaUITests: XCTestCase {
     func testLabelsTurnWithDevice() {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .portrait
-        app.launch()
+        launchWithDefaultSettings()
         let shutter = button("camera.shutter")
         let album = button("tab.album")
         XCTAssert(shutter.waitForExistence(timeout: 20))
@@ -88,10 +87,9 @@ final class SelcaUITests: XCTestCase {
 
     /// 登録、呼び出し、上書き、削除、再起動後の復元、編集画面での利用。
     func testPresets() {
-        app.launch()
+        launchWithDefaultSettings()
         XCTAssert(button("camera.shutter").waitForExistence(timeout: 20))
-        // 前の実行で残ったプリセットを消す。
-        while button("preset.0").exists { choose("削除", fromMenuOf: "preset.0") }
+        XCTAssertFalse(button("preset.0").exists)
 
         pickFilter("ichigo")
         button("preset.add").tap()
@@ -99,7 +97,7 @@ final class SelcaUITests: XCTestCase {
         XCTAssert(button("preset.0").isSelected)
         XCTAssertFalse(button("preset.1").exists)
 
-        pickFilter("mono")
+        pickFilter("snow")
         XCTAssertFalse(button("preset.0").isSelected)
         button("preset.add").tap()
         XCTAssert(button("preset.1").waitForExistence(timeout: 5))
@@ -115,11 +113,12 @@ final class SelcaUITests: XCTestCase {
         choose("今の設定で上書き", fromMenuOf: "preset.1")
         XCTAssert(button("preset.1").label.contains("custard"))
 
-        app.terminate()
-        app.launch()
+        relaunch()
         XCTAssert(button("preset.1").waitForExistence(timeout: 20))
         XCTAssert(button("preset.0").label.contains("ichigo"))
         XCTAssert(button("preset.1").isSelected)
+        choose("削除", fromMenuOf: "preset.1")
+        XCTAssert(button("preset.1").waitForNonExistence(timeout: 5))
 
         button("tab.album").tap()
         XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
@@ -130,28 +129,33 @@ final class SelcaUITests: XCTestCase {
         attachScreenshot("11-editor-presets")
     }
 
+    private func launchWithDefaultSettings() {
+        app.launchArguments = ["-resetSettings"]
+        app.launch()
+    }
+
+    /// 設定を残したまま開き直す。
+    private func relaunch() {
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+    }
+
+    /// 一覧の先頭近くにある、スクロールせずに押せるフィルターを選ぶ。
     private func pickFilter(_ id: String) {
         button("panel.filters").tap()
         let cell = button("filter.\(id)")
-        let row = app.scrollViews.firstMatch
-        XCTAssert(row.waitForExistence(timeout: 5))
-        // 端の方にあるフィルターは、いったん先頭まで戻ってから順に探す。
-        for _ in 0..<4 where !isOnScreen(cell) { row.swipeRight() }
-        for _ in 0..<8 where !isOnScreen(cell) { row.swipeLeft(velocity: .slow) }
+        XCTAssert(cell.waitForExistence(timeout: 5))
         cell.tap()
         button("panel.close").tap()
         XCTAssert(button("preset.add").waitForExistence(timeout: 5))
     }
 
-    private func isOnScreen(_ element: XCUIElement) -> Bool {
-        guard element.exists else { return false }
-        return app.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY))
-    }
-
     private func choose(_ item: String, fromMenuOf identifier: String) {
-        button(identifier).press(forDuration: 1)
+        // 遅いマシンでは、メニューが開く前に指を離した扱いにならないよう長めに押す。
+        button(identifier).press(forDuration: 3)
         let action = app.buttons[item].firstMatch
-        XCTAssert(action.waitForExistence(timeout: 5))
+        XCTAssert(action.waitForExistence(timeout: 10), app.debugDescription)
         if item == "今の設定で上書き" { attachScreenshot("12-preset-menu") }
         action.tap()
         XCTAssert(action.waitForNonExistence(timeout: 5))
