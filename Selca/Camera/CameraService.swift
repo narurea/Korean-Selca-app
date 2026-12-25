@@ -44,6 +44,8 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         try await onSessionQueue { [self] in
             try configure(position: position)
             if !session.isRunning {
+                // 離れている間に古くなったコマを、再開直後の写真に使わない。
+                lock.withLock { latestFrame = nil }
                 session.startRunning()
             }
         }
@@ -76,12 +78,21 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
             // ライトの点灯後、露出が落ち着くまで待つ。
             try? await Task.sleep(for: .milliseconds(450))
         }
-        let frame = lock.withLock { latestFrame }
+        let frame = await nextFrame()
         if torch {
             try? await setTorch(.off)
         }
         guard let frame else { throw CameraError.captureFailed }
         return frame
+    }
+
+    /// 起動や切り替えの直後は映像がまだ届いていないので、最大 1 秒だけ待つ。
+    private func nextFrame() async -> CIImage? {
+        for _ in 0..<20 {
+            if let frame = lock.withLock({ latestFrame }) { return frame }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
     }
 
     private func setTorch(_ mode: AVCaptureDevice.TorchMode) async throws {
