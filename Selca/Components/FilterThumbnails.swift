@@ -7,7 +7,7 @@ import UIKit
 @MainActor
 @Observable
 final class FilterThumbnails {
-    static let originalID = "original"
+    nonisolated static let originalID = "original"
 
     private(set) var images: [String: UIImage] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?

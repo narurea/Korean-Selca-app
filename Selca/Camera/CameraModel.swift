@@ -62,7 +62,7 @@ final class CameraModel {
         }
     }
 
-    private static func defaultFeed() -> CameraFeed {
+    private nonisolated static func defaultFeed() -> CameraFeed {
         #if targetEnvironment(simulator)
         return SimulatedCamera()
         #else

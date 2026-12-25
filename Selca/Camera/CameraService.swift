@@ -64,8 +64,9 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot {
         let image = silent ? try await captureFrame(torch: flash) : try await capturePhoto(flash: flash)
         let rotation = try await onSessionQueue { [self] in
-            CaptureGeometry.uprightRotation(
-                captureAngle: rotationCoordinator?.videoRotationAngleForHorizonLevelCapture ?? 90,
+            let captureAngle = rotationCoordinator?.videoRotationAngleForHorizonLevelCapture ?? 90
+            return CaptureGeometry.uprightRotation(
+                captureAngle: Double(captureAngle),
                 mirrored: input?.device.position == .front
             )
         }

@@ -136,7 +136,7 @@ struct CameraView: View {
         Button {
             Task { await model.setZoom(1) }
         } label: {
-            Text(verbatim: "\(model.zoom.formatted(.number.precision(.fractionLength(0...1))))x")
+            Text(verbatim: "\(Double(model.zoom).formatted(.number.precision(.fractionLength(0...1))))x")
                 .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
@@ -145,7 +145,7 @@ struct CameraView: View {
         .buttonStyle(.plain)
         .padding(.bottom, 12)
         .accessibilityLabel("ズーム")
-        .accessibilityValue(Text(model.zoom, format: .number.precision(.fractionLength(0...1))))
+        .accessibilityValue(Text(Double(model.zoom), format: .number.precision(.fractionLength(0...1))))
         .accessibilityHint("タップで1倍に戻します")
     }
 
