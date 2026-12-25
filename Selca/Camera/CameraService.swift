@@ -11,19 +11,21 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "selca.camera.session", qos: .userInitiated)
     private let frameQueue = DispatchQueue(label: "selca.camera.frames", qos: .userInteractive)
+    private let soundQueue = DispatchQueue(label: "selca.camera.sound", qos: .userInitiated)
     private let videoOutput = AVCaptureVideoDataOutput()
     private let photoOutput = AVCapturePhotoOutput()
+    private let soundOutput = AVCaptureAudioDataOutput()
 
     // sessionQueue でのみ触る。
     private var input: AVCaptureDeviceInput?
+    private var microphoneInput: AVCaptureDeviceInput?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservation: NSKeyValueObservation?
     private var pendingPhoto: CheckedContinuation<CIImage, Error>?
 
     // lock で守る。
     private let lock = NSLock()
-    private var frameHandler: (@Sendable (CIImage) -> Void)?
-    private var rotationHandler: (@Sendable (Int) -> Void)?
+    private var handlers = CameraHandlers()
     private var latestFrame: CIImage?
 
     override init() {
@@ -32,18 +34,22 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
             self, selector: #selector(sessionFailed),
             name: AVCaptureSession.runtimeErrorNotification, object: session
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sessionInterrupted),
+            name: AVCaptureSession.wasInterruptedNotification, object: session
+        )
     }
 
-    func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void) {
-        lock.withLock { frameHandler = handler }
-    }
-
-    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void) {
-        lock.withLock { rotationHandler = handler }
+    func setHandlers(_ handlers: CameraHandlers) {
+        lock.withLock { self.handlers = handlers }
     }
 
     func requestAccess() async -> Bool {
         await AVCaptureDevice.requestAccess(for: .video)
+    }
+
+    func requestMicrophoneAccess() async -> Bool {
+        await AVCaptureDevice.requestAccess(for: .audio)
     }
 
     func start(position: CameraPosition) async throws {
@@ -123,6 +129,44 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         }
     }
 
+    // MARK: - 動画
+
+    func setMicrophone(_ isOn: Bool) {
+        sessionQueue.async { [self] in
+            guard isOn != (microphoneInput != nil) else { return }
+            if isOn { addMicrophone() } else { removeMicrophone() }
+        }
+    }
+
+    private func addMicrophone() {
+        guard let device = AVCaptureDevice.default(for: .audio),
+              let microphone = try? AVCaptureDeviceInput(device: device)
+        else { return }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        guard session.canAddInput(microphone) else { return }
+        session.addInput(microphone)
+        microphoneInput = microphone
+        soundOutput.setSampleBufferDelegate(self, queue: soundQueue)
+        if session.canAddOutput(soundOutput) {
+            session.addOutput(soundOutput)
+        }
+    }
+
+    private func removeMicrophone() {
+        session.beginConfiguration()
+        session.removeOutput(soundOutput)
+        microphoneInput.map(session.removeInput)
+        microphoneInput = nil
+        session.commitConfiguration()
+        // マイクのために止めた、ほかのアプリの音楽を再開させる。
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func setLight(_ isOn: Bool) {
+        Task { try? await setTorch(isOn ? .on : .off) }
+    }
+
     // MARK: - 操作
 
     func setZoom(_ factor: CGFloat) async -> CGFloat {
@@ -181,7 +225,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         session.addInput(newInput)
         input = newInput
 
-        if session.outputs.isEmpty {
+        if !session.outputs.contains(videoOutput) {
             try addOutputs()
         }
         try selectFormat(for: device)
@@ -225,6 +269,8 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         }
         try device.lockForConfiguration()
         device.activeFormat = best
+        // 60fps まで出る形式でも、描画と録画が追いつく 30fps に抑える。
+        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
         device.unlockForConfiguration()
         if let size = Self.photoDimensions(best) {
             photoOutput.maxPhotoDimensions = size
@@ -263,8 +309,8 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
             \.videoRotationAngleForHorizonLevelCapture, options: .initial
         ) { [weak self] coordinator, _ in
             guard let self else { return }
-            let handler = self.lock.withLock { self.rotationHandler }
-            handler?(Self.uprightRotation(coordinator, mirrored: mirrored))
+            let handlers = self.lock.withLock { self.handlers }
+            handlers.rotation(Self.uprightRotation(coordinator, mirrored: mirrored))
         }
     }
 
@@ -274,7 +320,12 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         )
     }
 
+    @objc private func sessionInterrupted(_ notification: Notification) {
+        lock.withLock { handlers }.interruption()
+    }
+
     @objc private func sessionFailed(_ notification: Notification) {
+        lock.withLock { handlers }.interruption()
         sessionQueue.async { [self] in
             if !session.isRunning {
                 session.startRunning()
@@ -291,15 +342,19 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     }
 }
 
-extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
+extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === soundOutput {
+            lock.withLock { handlers }.sound(sampleBuffer)
+            return
+        }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let frame = CIImage(cvPixelBuffer: buffer)
-        let handler = lock.withLock {
+        let handlers = lock.withLock {
             latestFrame = frame
-            return frameHandler
+            return self.handlers
         }
-        handler?(frame)
+        handlers.frame(frame, sampleBuffer.presentationTimeStamp)
     }
 }
 

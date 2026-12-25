@@ -34,6 +34,9 @@ struct CameraView: View {
         .environment(\.labelTilt, model.labelTilt)
         // 見本の写真は、いまの持ち方と映像で作り直す。
         .onChange(of: model.labelTilt) { model.refreshThumbnails() }
+        .onChange(of: tab, initial: true) {
+            if tab != .album { model.setMode(tab == .video ? .video : .photo) }
+        }
         .onChange(of: panel) { model.refreshThumbnails() }
         .onChange(of: model.presets.list) { model.refreshThumbnails() }
         .task(id: scenePhase) {
@@ -55,7 +58,7 @@ struct CameraView: View {
             .overlay { noticeText }
             .overlay(alignment: .top) { topBar }
             .overlay(alignment: .bottom) { zoomLabel }
-            .overlay(alignment: .bottomLeading) { savedPhoto }
+            .overlay(alignment: .bottomLeading) { savedItem }
             .aspectRatio(model.aspect.widthOverHeight, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,8 +103,9 @@ struct CameraView: View {
             Button { model.flash.toggle() } label: {
                 OverlayButtonLabel(systemImage: model.flash ? "bolt.fill" : "bolt.slash", isOn: model.flash)
             }
-            .accessibilityLabel("フラッシュ")
+            .accessibilityLabel(isVideo ? "ライト" : "フラッシュ")
             .accessibilityValue(model.flash ? "オン" : "オフ")
+            .hiddenInPlace(isVideo && model.position == .front)
             Spacer()
             Button { model.cycleAspect() } label: {
                 OverlayButtonLabel(text: model.aspect.label)
@@ -109,17 +113,56 @@ struct CameraView: View {
             .accessibilityLabel("比率")
             .accessibilityValue(Text(verbatim: model.aspect.label))
             .accessibilityIdentifier("camera.aspect")
+            .hiddenInPlace(model.isRecording)
             Spacer()
+            soundButton.hiddenInPlace(model.isRecording)
+            Spacer()
+            flipButton { OverlayButtonLabel(systemImage: "arrow.triangle.2.circlepath") }
+        }
+        .buttonStyle(.plain)
+        .overlay { if model.isRecording { timer } }
+        .padding(12)
+    }
+
+    private var isVideo: Bool { model.mode == .video }
+
+    /// 写真ではシャッター音、動画ではマイクの入り切り。
+    @ViewBuilder
+    private var soundButton: some View {
+        if isVideo {
+            Button { model.toggleMicrophone() } label: {
+                OverlayButtonLabel(systemImage: model.isMicrophoneOn ? "mic.fill" : "mic.slash", isOn: model.isMicrophoneOn)
+            }
+            .accessibilityLabel("動画の音声")
+            .accessibilityValue(model.isMicrophoneOn ? "オン" : "オフ")
+            .accessibilityIdentifier("camera.microphone")
+        } else {
             Button { model.silent.toggle() } label: {
                 OverlayButtonLabel(systemImage: model.silent ? "speaker.slash.fill" : "speaker.wave.2", isOn: model.silent)
             }
             .accessibilityLabel("静音撮影")
             .accessibilityValue(model.silent ? "オン" : "オフ")
-            Spacer()
-            flipButton { OverlayButtonLabel(systemImage: "arrow.triangle.2.circlepath") }
         }
-        .buttonStyle(.plain)
-        .padding(12)
+    }
+
+    private var timer: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Theme.record).frame(width: 8, height: 8)
+            Text(verbatim: model.recordedSeconds.asPlaybackTime)
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .fixedSize()
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(.black.opacity(0.4), in: Capsule())
+        .turnsWithDevice()
+        // 横持ちで縦に立てると上にはみ出すので、その分だけ下げる。
+        .offset(y: model.labelTilt.isSideways ? 18 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("録画中")
+        .accessibilityValue(Text(verbatim: "\(model.recordedSeconds)秒"))
+        .accessibilityIdentifier("camera.timer")
     }
 
     @ViewBuilder
@@ -175,16 +218,24 @@ struct CameraView: View {
     }
 
     @ViewBuilder
-    private var savedPhoto: some View {
-        if let photo = model.latestPhoto {
+    private var savedItem: some View {
+        if let saved = model.latestSaved {
             Button { tab = .album } label: {
-                Image(uiImage: photo)
+                Image(uiImage: saved.image)
                     .resizable()
                     .scaledToFill()
                     .frame(
                         width: model.labelTilt.isSideways ? 72 : 54,
                         height: model.labelTilt.isSideways ? 54 : 72
                     )
+                    .overlay {
+                        if saved.isVideo {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 18))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.5), radius: 4)
+                        }
+                    }
                     .turnsWithDevice()
                     .frame(width: 54, height: 72)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -192,11 +243,11 @@ struct CameraView: View {
             }
             .buttonStyle(.plain)
             .padding(12)
-            .accessibilityLabel("保存した写真をアルバムで見る")
+            .accessibilityLabel(saved.isVideo ? "保存した動画をアルバムで見る" : "保存した写真をアルバムで見る")
             .accessibilityIdentifier("camera.saved")
-            .task(id: photo) {
+            .task(id: saved.image) {
                 guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
-                model.clearLatestPhoto()
+                model.clearLatestSaved()
             }
         }
     }
@@ -220,7 +271,9 @@ struct CameraView: View {
                 }
                 .padding(.horizontal, 36)
                 Spacer(minLength: 0)
-                TabSwitcher(tab: $tab).padding(.bottom, 8)
+                TabSwitcher(tab: $tab)
+                    .hiddenInPlace(model.recording != .idle)
+                    .padding(.bottom, 8)
             }
         case .filters:
             openPanel { FilterControls(look: $model.look, thumbnails: model.thumbnails) }
@@ -284,14 +337,25 @@ struct CameraView: View {
 
     private func shutter(size: CGFloat) -> some View {
         Button {
-            Task { await model.shoot() }
+            Task {
+                if !isVideo {
+                    await model.shoot()
+                } else if model.isRecording {
+                    await model.stopRecording()
+                } else {
+                    await model.startRecording()
+                }
+            }
         } label: {
             EmptyView()
         }
-        .buttonStyle(ShutterButtonStyle(size: size))
-        .disabled(model.isCapturing || model.permission != .granted)
+        .buttonStyle(ShutterButtonStyle(size: size, isVideo: isVideo, isRecording: model.isRecording))
+        .disabled(
+            model.isCapturing || model.permission != .granted
+                || model.recording == .preparing || model.recording == .saving
+        )
         .sensoryFeedback(.impact(weight: .light), trigger: model.isCapturing) { _, isCapturing in isCapturing }
-        .accessibilityLabel("撮影")
+        .accessibilityLabel(isVideo ? (model.isRecording ? "録画を停止" : "録画を開始") : "撮影")
         .accessibilityIdentifier("camera.shutter")
     }
 
@@ -303,6 +367,7 @@ struct CameraView: View {
         }
         .accessibilityLabel("カメラを切り替える")
         .accessibilityIdentifier("camera.flip")
+        .hiddenInPlace(model.isRecording)
     }
 
     private func show(_ notice: Notice) {
@@ -332,8 +397,15 @@ struct CameraView: View {
             Alert(title: Text("保存できませんでした"), message: Text("空き容量を確認して、もう一度お試しください。"))
         case .saveDenied:
             Alert(
-                title: Text("写真を保存できません"),
+                title: Text(isVideo ? "動画を保存できません" : "写真を保存できません"),
                 message: Text("設定で写真への追加を許可してください。"),
+                primaryButton: .default(Text("設定を開く"), action: openSettings),
+                secondaryButton: .cancel(Text("閉じる"))
+            )
+        case .microphoneDenied:
+            Alert(
+                title: Text("マイクを使えません"),
+                message: Text("設定でマイクへのアクセスを許可すると、動画に音声が入ります。"),
                 primaryButton: .default(Text("設定を開く"), action: openSettings),
                 secondaryButton: .cancel(Text("閉じる"))
             )
@@ -345,19 +417,27 @@ struct CameraView: View {
     }
 }
 
+/// 動画では中が赤になり、録画中は停止を表す四角に変わる。
 private struct ShutterButtonStyle: ButtonStyle {
     let size: CGFloat
+    let isVideo: Bool
+    let isRecording: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        let color = isVideo ? Theme.record : Theme.accent
+        let inset = isRecording ? 0.32 : 0.16
+        let side = size * (1 - 2 * (inset + (configuration.isPressed ? 0.08 : 0)))
         ZStack {
-            Circle().fill(Theme.accent.opacity(0.22))
+            Circle().fill(color.opacity(0.22))
             Circle().fill(.white).padding(size * 0.09)
-            Circle().fill(Theme.accent)
-                .padding(size * (configuration.isPressed ? 0.24 : 0.16))
+            RoundedRectangle(cornerRadius: isRecording ? size * 0.08 : side / 2)
+                .fill(color)
+                .frame(width: side, height: side)
         }
         .frame(width: size, height: size)
         .contentShape(Circle())
         .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        .animation(.easeInOut(duration: 0.2), value: isRecording)
     }
 }
 

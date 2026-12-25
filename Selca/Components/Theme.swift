@@ -7,6 +7,25 @@ enum Theme {
     /// 白地でも読める濃さ(コントラスト比 4.5 以上)にしておく。
     static let muted = Color(red: 0.45, green: 0.41, blue: 0.41)
     static let accent = Color(red: 0.93, green: 0.55, blue: 0.47)
+    /// 録画のボタンと印だけに使う赤。
+    static let record = Color(red: 0.91, green: 0.27, blue: 0.27)
+}
+
+extension Int {
+    /// 秒数を「1:05」の形にする。
+    var asPlaybackTime: String {
+        Duration.seconds(self).formatted(.time(pattern: .minuteSecond))
+    }
+}
+
+extension View {
+    /// 場所は空けたまま隠す。まわりのボタンを動かさないため。
+    ///
+    /// `disabled` は使わない。`accessibilityHidden` と同時に戻すと、表示し直したボタンが
+    /// アクセシビリティ経由の操作に反応しなくなることがある(iOS 27.3)。
+    func hiddenInPlace(_ isHidden: Bool) -> some View {
+        opacity(isHidden ? 0 : 1).allowsHitTesting(!isHidden).accessibilityHidden(isHidden)
+    }
 }
 
 /// 映像の上に置くアイコンボタン。明るい映像でも見えるよう、半透明の下地を敷く。

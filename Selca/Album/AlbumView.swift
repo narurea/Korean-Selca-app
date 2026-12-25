@@ -8,9 +8,9 @@ struct AlbumView: View {
     @Binding var tab: RootView.Tab
 
     @Environment(\.openURL) private var openURL
-    @State private var editing: EditingPhoto?
+    @State private var opened: OpenedAsset?
 
-    private struct EditingPhoto: Identifiable {
+    private struct OpenedAsset: Identifiable {
         let asset: PHAsset
         var id: String { asset.localIdentifier }
     }
@@ -32,10 +32,16 @@ struct AlbumView: View {
                 .padding(.bottom, 8)
         }
         .task { await library.open() }
-        .fullScreenCover(item: $editing) { photo in
-            EditorView(asset: photo.asset, presets: presets)
-                .tint(Theme.accent)
-                .preferredColorScheme(.light)
+        .fullScreenCover(item: $opened) { opened in
+            Group {
+                if opened.asset.mediaType == .video {
+                    VideoView(asset: opened.asset)
+                } else {
+                    EditorView(asset: opened.asset, presets: presets)
+                }
+            }
+            .tint(Theme.accent)
+            .preferredColorScheme(.light)
         }
     }
 
@@ -80,7 +86,7 @@ struct AlbumView: View {
     private var grid: some View {
         if library.assets.count == 0 {
             ContentUnavailableView(
-                "写真がありません", systemImage: "photo.on.rectangle",
+                "写真と動画がありません", systemImage: "photo.on.rectangle",
                 description: Text("カメラで撮ると、ここに並びます。")
             )
         } else {
@@ -89,13 +95,13 @@ struct AlbumView: View {
                     ForEach(0..<library.assets.count, id: \.self) { index in
                         let asset = library.assets.object(at: index)
                         Button {
-                            editing = EditingPhoto(asset: asset)
+                            opened = OpenedAsset(asset: asset)
                         } label: {
                             AssetThumbnail(asset: asset)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(asset.creationDate.map { Text("\($0, format: .dateTime.year().month().day())の写真") } ?? Text("写真"))
-                        .accessibilityIdentifier("album.photo.\(index)")
+                        .accessibilityLabel(label(for: asset))
+                        .accessibilityIdentifier("album.\(asset.mediaType == .video ? "video" : "photo").\(index)")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -104,11 +110,17 @@ struct AlbumView: View {
         }
     }
 
+    private func label(for asset: PHAsset) -> Text {
+        let kind = asset.mediaType == .video ? "動画" : "写真"
+        guard let date = asset.creationDate else { return Text(verbatim: kind) }
+        return Text("\(date, format: .dateTime.year().month().day())の\(kind)")
+    }
+
     private var permissionNotice: some View {
         ContentUnavailableView {
             Label("写真を表示できません", systemImage: "photo.on.rectangle")
         } description: {
-            Text("設定で写真へのアクセスを許可すると、撮った写真を編集できます。")
+            Text("設定で写真へのアクセスを許可すると、撮った写真の編集と、動画の再生ができます。")
         } actions: {
             Button("設定を開く") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -134,6 +146,15 @@ private struct AssetThumbnail: View {
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if asset.mediaType == .video {
+                    Text(verbatim: Int(asset.duration.rounded()).asPlaybackTime)
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 3)
+                        .padding(8)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))

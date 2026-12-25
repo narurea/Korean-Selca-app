@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Observation
 import SelcaEngine
@@ -10,27 +11,51 @@ final class CameraModel {
         case unknown, granted, denied
     }
 
+    enum Mode {
+        case photo, video
+    }
+
+    enum Recording {
+        case idle, preparing, running, saving
+    }
+
     enum Failure: Identifiable {
-        case camera, capture, saveDenied, save
+        case camera, capture, saveDenied, save, microphoneDenied
         var id: Self { self }
     }
 
+    struct SavedItem {
+        let image: UIImage
+        let isVideo: Bool
+    }
+
     var look: Look {
-        didSet { if look != oldValue { save() } }
+        didSet {
+            guard look != oldValue else { return }
+            recorder.setLook(look)
+            save()
+        }
     }
     var silent: Bool {
         didSet { if silent != oldValue { save() } }
     }
+    private(set) var microphone: Bool
     private(set) var aspect: AspectRatio
     private(set) var position: CameraPosition
-    var flash = false
+    /// 動画では、録画中に背面のライトを点ける。
+    var flash = false {
+        didSet { if isRecording { updateLight() } }
+    }
 
+    private(set) var mode = Mode.photo
+    private(set) var recording = Recording.idle
+    private(set) var recordedSeconds = 0
     private(set) var permission = Permission.unknown
     private(set) var zoom: CGFloat = 1
     private(set) var isCapturing = false
     /// 自撮りのフラッシュ代わりに、画面を白く光らせている間 true。
     private(set) var isScreenLit = false
-    private(set) var latestPhoto: UIImage?
+    private(set) var latestSaved: SavedItem?
     /// 画面の文字とアイコンを、持ち方に合わせて回す角度(時計回り、度)。
     private(set) var labelTilt = 0
     var failure: Failure?
@@ -42,8 +67,11 @@ final class CameraModel {
     @ObservationIgnored private let feed: CameraFeed
     @ObservationIgnored private let store: PreferenceStore
     @ObservationIgnored private let renderer = LookRenderer.shared
+    @ObservationIgnored private let recorder = VideoRecorder()
     @ObservationIgnored private var latestFrame: CIImage?
     @ObservationIgnored private var isActive = false
+    @ObservationIgnored private var uprightRotation = 0
+    private var microphonePermission = Permission.unknown
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
 
     init(
@@ -57,21 +85,31 @@ final class CameraModel {
         let saved = store.load()
         look = saved.look
         silent = saved.silent
+        microphone = saved.microphone
         aspect = saved.aspect
         position = saved.position
 
         let gate = FrameGate()
-        feed.setFrameHandler { [weak self] frame in
-            // 描画が追いつかないときは、古いコマを溜めずに捨てる。
-            guard gate.enter() else { return }
-            Task { @MainActor in
-                defer { gate.leave() }
-                self?.display(frame)
+        let recorder = recorder
+        recorder.setLook(look)
+        feed.setHandlers(CameraHandlers(
+            frame: { [weak self] frame, time in
+                let recorded = recorder.append(frame, at: time)
+                // 描画が追いつかないときは、古いコマを溜めずに捨てる。
+                guard gate.enter() else { return }
+                Task { @MainActor in
+                    defer { gate.leave() }
+                    self?.display(frame, recorded: recorded)
+                }
+            },
+            sound: { recorder.append(sound: $0) },
+            rotation: { [weak self] rotation in
+                Task { @MainActor in self?.turnLabels(uprightRotation: rotation) }
+            },
+            interruption: { [weak self] in
+                Task { @MainActor in await self?.stopRecording() }
             }
-        }
-        feed.setRotationHandler { [weak self] rotation in
-            Task { @MainActor in self?.turnLabels(uprightRotation: rotation) }
-        }
+        ))
     }
 
     private nonisolated static func defaultFeed() -> CameraFeed {
@@ -94,6 +132,7 @@ final class CameraModel {
             try await feed.start(position: position)
             // 許可の確認や起動を待つ間に画面を離れていたら、カメラを止め直す。
             if isActive { refreshThumbnailsSoon() } else { feed.stop() }
+            updateMicrophone()
         } catch {
             failure = .camera
         }
@@ -102,11 +141,20 @@ final class CameraModel {
     func stop() {
         isActive = false
         feed.stop()
+        updateMicrophone()
+        Task { await stopRecording() }
     }
 
     // MARK: - 操作
 
+    func setMode(_ mode: Mode) {
+        guard mode != self.mode else { return }
+        self.mode = mode
+        updateMicrophone()
+    }
+
     func flip() async {
+        guard recording == .idle else { return }
         let previous = position
         position = position.flipped
         do {
@@ -121,6 +169,7 @@ final class CameraModel {
     }
 
     func cycleAspect() {
+        guard recording == .idle else { return }
         aspect = aspect.next
         save()
     }
@@ -156,7 +205,7 @@ final class CameraModel {
     // MARK: - 撮影
 
     func shoot() async {
-        guard !isCapturing, permission == .granted else { return }
+        guard !isCapturing, mode == .photo, permission == .granted else { return }
         isCapturing = true
         let look = look
         let aspect = aspect
@@ -174,7 +223,8 @@ final class CameraModel {
         do {
             let data = try await Self.develop(shot, look: look, aspect: aspect)
             try await PhotoSaver.save(data)
-            latestPhoto = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 240, height: 320))
+            latestSaved = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 240, height: 320))
+                .map { SavedItem(image: $0, isVideo: false) }
         } catch PhotoSaver.Failure.denied {
             failure = .saveDenied
         } catch {
@@ -182,8 +232,8 @@ final class CameraModel {
         }
     }
 
-    func clearLatestPhoto() {
-        latestPhoto = nil
+    func clearLatestSaved() {
+        latestSaved = nil
     }
 
     private func takeShot() async throws -> CameraShot {
@@ -210,27 +260,139 @@ final class CameraModel {
         }.value
     }
 
+    // MARK: - 録画
+
+    var isRecording: Bool { recording == .running }
+    var isMicrophoneOn: Bool { microphone && microphonePermission != .denied }
+
+    func toggleMicrophone() {
+        guard recording == .idle else { return }
+        if microphonePermission == .denied {
+            failure = .microphoneDenied
+            return
+        }
+        microphone.toggle()
+        save()
+        updateMicrophone()
+    }
+
+    func startRecording() async {
+        guard recording == .idle, mode == .video, permission == .granted else { return }
+        recording = .preparing
+        // 録り終えてから保存できないと困るので、許可は先に確かめる。
+        let canSave = await PhotoSaver.requestAccess()
+        guard canSave, isActive, mode == .video else {
+            recording = .idle
+            if !canSave { failure = .saveDenied }
+            return
+        }
+        latestSaved = nil
+        recordedSeconds = 0
+        recorder.start(aspect: aspect, uprightRotation: uprightRotation, expectsSound: usesMicrophone)
+        recording = .running
+        updateLight()
+        // 録画中に画面が自動で消えると、そこで録画が止まってしまう。
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func stopRecording() async {
+        guard isRecording else { return }
+        recording = .saving
+        defer { recording = .idle }
+        UIApplication.shared.isIdleTimerDisabled = false
+        updateLight()
+        // アプリを離れたときも、書き終えるまで待ってもらう。
+        let background = BackgroundTime()
+        defer { background.end() }
+        do {
+            let url = try await recorder.finish()
+            defer { try? FileManager.default.removeItem(at: url) }
+            let image = await Self.firstFrame(of: url)
+            try await PhotoSaver.saveVideo(at: url)
+            latestSaved = image.map { SavedItem(image: $0, isVideo: true) }
+        } catch VideoRecorder.Failure.empty {
+            // 最初のコマが届く前に止めたので、残すものがない。
+        } catch PhotoSaver.Failure.denied {
+            failure = .saveDenied
+        } catch {
+            failure = .save
+        }
+    }
+
+    private var usesMicrophone: Bool {
+        mode == .video && isActive && permission == .granted && microphone && microphonePermission == .granted
+    }
+
+    /// マイクは動画のときだけ使う。写真では、使用中の印も出さず、再生中の音楽も止めない。
+    private func updateMicrophone() {
+        guard mode == .video, isActive, permission == .granted, microphone, microphonePermission == .unknown else {
+            feed.setMicrophone(usesMicrophone)
+            return
+        }
+        Task {
+            microphonePermission = await feed.requestMicrophoneAccess() ? .granted : .denied
+            feed.setMicrophone(usesMicrophone)
+        }
+    }
+
+    private func updateLight() {
+        feed.setLight(isRecording && flash && position == .back)
+    }
+
+    private nonisolated static func firstFrame(of url: URL) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.maximumSize = CGSize(width: 320, height: 320)
+        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        return UIImage(cgImage: frame)
+    }
+
+    // MARK: - 映像
+
     private func turnLabels(uprightRotation: Int) {
+        self.uprightRotation = uprightRotation
         let tilt = CaptureGeometry.labelTilt(uprightRotation: uprightRotation, from: labelTilt)
         if tilt != labelTilt { labelTilt = tilt }
     }
 
-    private func display(_ frame: CIImage) {
+    private func display(_ frame: CIImage, recorded: CIImage?) {
         guard isActive else { return }
         let isFirst = latestFrame == nil
         latestFrame = frame
         if isFirst { refreshThumbnails() }
-        surface.show(renderer.render(frame.cropped(to: aspect), with: look, grainOffset: .randomGrain()))
+        surface.show(recorded ?? renderer.render(frame.cropped(to: aspect), with: look, grainOffset: .randomGrain()))
+        guard isRecording else { return }
+        let seconds = Int(recorder.seconds)
+        if seconds != recordedSeconds { recordedSeconds = seconds }
+        // 空き容量がなくなったときなど。
+        if recorder.hasFailed { Task { await stopRecording() } }
     }
 
     private func save() {
-        store.save(Preferences(look: look, silent: silent, aspect: aspect, position: position))
+        store.save(Preferences(look: look, silent: silent, microphone: microphone, aspect: aspect, position: position))
     }
 }
 
 extension CGPoint {
     static func randomGrain() -> CGPoint {
         CGPoint(x: Int.random(in: 0..<512), y: Int.random(in: 0..<512))
+    }
+}
+
+/// アプリを離れた後も、作業を終えるまで少しだけ動かしてもらう。
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 

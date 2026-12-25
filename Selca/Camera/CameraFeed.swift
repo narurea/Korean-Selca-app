@@ -1,4 +1,5 @@
 import CoreImage
+import CoreMedia
 
 enum CameraPosition: String, Codable, Sendable {
     case front
@@ -19,17 +20,30 @@ enum CameraError: Error {
     case captureFailed
 }
 
+/// カメラから届くもの。どれも任意のスレッドから呼ばれる。
+struct CameraHandlers: Sendable {
+    /// 縦向きに揃えた映像と、その時刻。
+    var frame: @Sendable (CIImage, CMTime) -> Void = { _, _ in }
+    /// マイクの音。時刻の基準は映像と同じ。
+    var sound: @Sendable (CMSampleBuffer) -> Void = { _ in }
+    /// 端末の持ち方が変わると、`CameraShot.uprightRotation` と同じ角度が届く。
+    var rotation: @Sendable (Int) -> Void = { _ in }
+    /// 電話の着信などで、映像が止まった。
+    var interruption: @Sendable () -> Void = {}
+}
+
 /// 映像の供給元。実機では `CameraService`、シミュレータでは `SimulatedCamera` が担当する。
 protocol CameraFeed: AnyObject, Sendable {
-    /// 縦向きに揃えた映像が届く。任意のスレッドから呼ばれる。
-    func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void)
-    /// 端末の持ち方が変わると、`CameraShot.uprightRotation` と同じ角度が届く。任意のスレッドから呼ばれる。
-    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void)
+    func setHandlers(_ handlers: CameraHandlers)
     func requestAccess() async -> Bool
+    func requestMicrophoneAccess() async -> Bool
     func start(position: CameraPosition) async throws
     func stop()
     /// 静音のときは映像の 1 コマを使うので、シャッター音が鳴らない。
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot
+    func setMicrophone(_ isOn: Bool)
+    /// 録画中に背面のライトを点ける。
+    func setLight(_ isOn: Bool)
     /// 実際に設定した倍率を返す。
     func setZoom(_ factor: CGFloat) async -> CGFloat
     /// プレビュー上の位置(左上が原点、0...1)に合わせる。

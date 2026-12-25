@@ -48,9 +48,9 @@ final class SelcaUITests: XCTestCase {
 
         // アルバムから開いて編集し、別の写真として保存する。
         button("tab.album").tap()
-        XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
+        XCTAssert(waitAllowingPhotoAccess(for: latest("photo")))
         attachScreenshot("5-album")
-        button("album.photo.0").tap()
+        latest("photo").tap()
         XCTAssert(app.descendants(matching: .any)["editor.photo"].firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(button("editor.save").isEnabled)
         button("filter.custard").tap()
@@ -121,8 +121,8 @@ final class SelcaUITests: XCTestCase {
         XCTAssert(button("preset.1").waitForNonExistence(timeout: 5))
 
         button("tab.album").tap()
-        XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
-        button("album.photo.0").tap()
+        XCTAssert(waitAllowingPhotoAccess(for: latest("photo")))
+        latest("photo").tap()
         // 写真を読み込むまでは、操作部を押せない。
         XCTAssert(app.descendants(matching: .any)["editor.photo"].firstMatch.waitForExistence(timeout: 20))
         button("editor.presets").tap()
@@ -130,6 +130,51 @@ final class SelcaUITests: XCTestCase {
         button("preset.0").tap()
         XCTAssert(button("editor.save").isEnabled)
         attachScreenshot("11-editor-presets")
+    }
+
+    /// 動画を撮り、アルバムで再生する。録画中もフィルターを替えられる。
+    func testRecordVideo() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .portrait
+        launchWithDefaultSettings()
+        let shutter = button("camera.shutter")
+        XCTAssert(shutter.waitForExistence(timeout: 20))
+        button("tab.video").tap()
+        XCTAssert(button("camera.microphone").waitForExistence(timeout: 5))
+        attachScreenshot("13-video")
+
+        shutter.tap()
+        let timer = app.descendants(matching: .any)["camera.timer"].firstMatch
+        XCTAssert(waitAllowingPhotoAccess(for: timer))
+        // 録画を中断させるボタンは、録画中は隠して押せなくする。
+        XCTAssertFalse(button("tab.album").isHittable)
+        XCTAssertFalse(button("camera.flip").isHittable)
+        pickFilter("ichigo")
+        let hasSeconds = NSPredicate { _, _ in (timer.value as? String).map { $0 != "0秒" } ?? false }
+        wait(for: [XCTNSPredicateExpectation(predicate: hasSeconds, object: nil)], timeout: 20)
+        attachScreenshot("14-recording")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        attachScreenshot("15-recording-sideways")
+        XCUIDevice.shared.orientation = .portrait
+
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: button("camera.saved")))
+        attachScreenshot("16-saved-video")
+        button("tab.album").tap()
+        XCTAssert(waitAllowingPhotoAccess(for: latest("video")), app.debugDescription)
+        attachScreenshot("17-album-video")
+        latest("video").tap()
+        XCTAssert(app.descendants(matching: .any)["video.player"].firstMatch.waitForExistence(timeout: 20))
+        sleep(1)
+        attachScreenshot("18-player")
+        button("video.back").tap()
+        XCTAssert(button("tab.photo").waitForExistence(timeout: 5))
+    }
+
+    /// アルバムの中でいちばん新しい写真(photo)か動画(video)。
+    private func latest(_ kind: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "album.\(kind).")).firstMatch
     }
 
     private func launchWithDefaultSettings() {

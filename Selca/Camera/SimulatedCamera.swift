@@ -1,24 +1,22 @@
 #if targetEnvironment(simulator)
 import CoreImage
+import CoreMedia
 import UIKit
 
-/// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに流す。持ち方はシミュレータの向きに従う。
+/// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに、440Hz の音をマイクの代わりに流す。持ち方はシミュレータの向きに従う。
 final class SimulatedCamera: CameraFeed, @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "selca.camera.simulated")
-    private var handler: (@Sendable (CIImage) -> Void)?
-    private var rotationHandler: (@Sendable (Int) -> Void)?
+    private var handlers = CameraHandlers()
+    /// マイクが入っている間、次に流す音の時刻。
+    private var soundTime: CMTime?
     private var uprightRotation = 0
     private var timer: DispatchSourceTimer?
     private var scene: CIImage?
     private var zoom: CGFloat = 1
 
-    func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void) {
-        lock.withLock { self.handler = handler }
-    }
-
-    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void) {
-        lock.withLock { rotationHandler = handler }
+    func setHandlers(_ handlers: CameraHandlers) {
+        lock.withLock { self.handlers = handlers }
         Task { @MainActor in
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             NotificationCenter.default.addObserver(
@@ -37,14 +35,23 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
         case .landscapeLeft: rotation = 270
         default: return
         }
-        let handler = lock.withLock {
+        let handlers = lock.withLock {
             uprightRotation = rotation
-            return rotationHandler
+            return self.handlers
         }
-        handler?(rotation)
+        handlers.rotation(rotation)
     }
 
     func requestAccess() async -> Bool { true }
+    func requestMicrophoneAccess() async -> Bool { true }
+
+    func setMicrophone(_ isOn: Bool) {
+        lock.withLock {
+            if !isOn { soundTime = nil } else if soundTime == nil { soundTime = Self.now }
+        }
+    }
+
+    func setLight(_ isOn: Bool) {}
 
     func start(position: CameraPosition) async throws {
         let scene = Self.drawScene(position: position)
@@ -52,8 +59,15 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            let (handler, frame) = lock.withLock { (self.handler, self.currentFrame()) }
-            if let frame { handler?(frame) }
+            let now = Self.now
+            let (handlers, frame, soundTime) = lock.withLock {
+                defer { if self.soundTime != nil { self.soundTime = now } }
+                return (self.handlers, self.currentFrame(), self.soundTime)
+            }
+            if let frame { handlers.frame(frame, now) }
+            if let soundTime, let tone = Self.tone(from: soundTime, seconds: (now - soundTime).seconds) {
+                handlers.sound(tone)
+            }
         }
         lock.withLock {
             self.scene = scene
@@ -95,6 +109,43 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
         return scene.cropped(to: rect)
             .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom))
             .movedToOrigin
+    }
+
+    private static var now: CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
+
+    static func tone(from start: CMTime, seconds: Double, channels: Int = 1) -> CMSampleBuffer? {
+        let rate = 44_100.0
+        let count = Int(seconds * rate)
+        guard count > 0 else { return nil }
+        let samples = (0..<count).flatMap { i in
+            [Int16](repeating: Int16(sin(Double(i) / rate * 440 * 2 * .pi) * 3000), count: channels)
+        }
+        let bytesPerFrame = UInt32(channels * MemoryLayout<Int16>.size)
+        var description = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: bytesPerFrame, mFramesPerPacket: 1, mBytesPerFrame: bytesPerFrame,
+            mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 16, mReserved: 0
+        )
+        let length = samples.count * MemoryLayout<Int16>.size
+        var format: CMAudioFormatDescription?
+        var block: CMBlockBuffer?
+        CMAudioFormatDescriptionCreate(
+            allocator: nil, asbd: &description, layoutSize: 0, layout: nil,
+            magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format
+        )
+        CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil, memoryBlock: nil, blockLength: length, blockAllocator: nil, customBlockSource: nil,
+            offsetToData: 0, dataLength: length, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
+        )
+        guard let format, let block else { return nil }
+        CMBlockBufferReplaceDataBytes(with: samples, blockBuffer: block, offsetIntoDestination: 0, dataLength: length)
+        var buffer: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+            presentationTimeStamp: start, packetDescriptions: nil, sampleBufferOut: &buffer
+        )
+        return buffer
     }
 
     private static func drawScene(position: CameraPosition) -> CIImage? {

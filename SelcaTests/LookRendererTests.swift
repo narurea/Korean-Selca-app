@@ -198,8 +198,25 @@ final class PreferenceStoreTests: XCTestCase {
         let store = PreferenceStore(defaults: defaults)
         XCTAssertEqual(store.load(), Preferences())
 
-        let saved = Preferences(look: Look(filterID: "ichigo", intensity: 64), silent: false, aspect: .square, position: .back)
+        let saved = Preferences(
+            look: Look(filterID: "ichigo", intensity: 64), silent: false, microphone: false, aspect: .square, position: .back
+        )
         store.save(saved)
         XCTAssertEqual(store.load(), saved)
+    }
+
+    /// 項目が増える前の版で保存した設定を、更新後も失わない。
+    func testKeepsSettingsSavedByOlderVersion() throws {
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(
+                Preferences(look: Look(filterID: "snow", intensity: 40), silent: false, aspect: .square, position: .back)
+            )) as? [String: Any]
+        )
+        XCTAssertNotNil(json.removeValue(forKey: "microphone"))
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(restored.look, Look(filterID: "snow", intensity: 40))
+        XCTAssertEqual(restored.position, .back)
+        XCTAssertFalse(restored.silent)
+        XCTAssertTrue(restored.microphone)
     }
 }

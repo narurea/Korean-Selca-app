@@ -2,10 +2,10 @@ import SwiftUI
 
 struct RootView: View {
     enum Tab {
-        case album, camera
+        case album, photo, video
     }
 
-    @State private var tab = Tab.camera
+    @State private var tab = Tab.photo
     @State private var camera = CameraModel()
     @State private var library = PhotoLibrary()
 
@@ -13,14 +13,14 @@ struct RootView: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             switch tab {
-            case .camera: CameraView(model: camera, tab: $tab)
+            case .photo, .video: CameraView(model: camera, tab: $tab)
             case .album: AlbumView(library: library, presets: camera.presets, tab: $tab)
             }
         }
     }
 }
 
-/// 画面下の「アルバム / カメラ」の切り替え。
+/// 画面下の「アルバム / 写真 / 動画」の切り替え。
 struct TabSwitcher: View {
     @Binding var tab: RootView.Tab
     @Environment(\.labelTilt) private var tilt
@@ -28,7 +28,8 @@ struct TabSwitcher: View {
     var body: some View {
         HStack(spacing: 0) {
             button("アルバム", .album, identifier: "tab.album")
-            button("カメラ", .camera, identifier: "tab.camera")
+            button("写真", .photo, identifier: "tab.photo")
+            button("動画", .video, identifier: "tab.video")
         }
         .padding(4)
         .background(Theme.surface, in: Capsule())
@@ -46,7 +47,7 @@ struct TabSwitcher: View {
                 .foregroundStyle(tab == target ? Theme.ink : Theme.muted)
                 .fixedSize()
                 .turnsWithDevice()
-                .frame(width: tilt.isSideways ? 64 : 96, height: tilt.isSideways ? 68 : 36)
+                .frame(width: tilt.isSideways ? 64 : 84, height: tilt.isSideways ? 68 : 36)
                 .background(tab == target ? Color.white : .clear, in: Capsule())
                 .contentShape(Capsule())
         }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 import Photos
 import UIKit
@@ -49,17 +50,19 @@ final class PhotoLibrary: NSObject {
             assets = PHFetchResult()
             return
         }
-        assets = PHAsset.fetchAssets(in: collection, options: Self.photoOptions())
+        assets = PHAsset.fetchAssets(in: collection, options: Self.mediaOptions())
     }
 
-    private static func photoOptions() -> PHFetchOptions {
+    private static func mediaOptions() -> PHFetchOptions {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        options.predicate = NSPredicate(
+            format: "mediaType == %d OR mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue
+        )
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         return options
     }
 
-    /// 最近の項目を先頭に、写真が 1 枚以上あるアルバムを並べる。
+    /// 最近の項目を先頭に、写真か動画が 1 つ以上あるアルバムを並べる。
     private static func fetchAlbums() -> [Album] {
         var collections: [PHAssetCollection] = []
         for subtype in [PHAssetCollectionSubtype.smartAlbumUserLibrary, .smartAlbumSelfPortraits, .smartAlbumFavorites] {
@@ -70,7 +73,7 @@ final class PhotoLibrary: NSObject {
             .enumerateObjects { collection, _, _ in collections.append(collection) }
 
         return collections.compactMap { collection in
-            let options = photoOptions()
+            let options = mediaOptions()
             options.fetchLimit = 1
             let isLibrary = collection.assetCollectionSubtype == .smartAlbumUserLibrary
             guard isLibrary || PHAsset.fetchAssets(in: collection, options: options).count > 0 else { return nil }
@@ -110,6 +113,16 @@ enum PhotoLoader {
                 if info?[PHImageResultIsDegradedKey] as? Bool != true { continuation.finish() }
             }
             continuation.onTermination = { _ in PHImageManager.default().cancelImageRequest(id) }
+        }
+    }
+
+    static func playerItem(for asset: PHAsset) async -> AVPlayerItem? {
+        await withCheckedContinuation { continuation in
+            let options = PHVideoRequestOptions()
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+                continuation.resume(returning: item)
+            }
         }
     }
 

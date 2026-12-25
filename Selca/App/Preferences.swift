@@ -5,8 +5,22 @@ import SelcaEngine
 struct Preferences: Codable, Equatable {
     var look = Look.original
     var silent = true
+    var microphone = true
     var aspect = AspectRatio.portrait4x3
     var position = CameraPosition.front
+}
+
+extension Preferences {
+    /// 前の版で保存した設定には新しい項目がないので、ある分だけ引き継ぐ。
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        look = try saved.decodeIfPresent(Look.self, forKey: .look) ?? look
+        silent = try saved.decodeIfPresent(Bool.self, forKey: .silent) ?? silent
+        microphone = try saved.decodeIfPresent(Bool.self, forKey: .microphone) ?? microphone
+        aspect = try saved.decodeIfPresent(AspectRatio.self, forKey: .aspect) ?? aspect
+        position = try saved.decodeIfPresent(CameraPosition.self, forKey: .position) ?? position
+    }
 }
 
 struct PreferenceStore {

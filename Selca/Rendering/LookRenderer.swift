@@ -49,6 +49,26 @@ final class LookRenderer: @unchecked Sendable {
         context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: colorSpace)
     }
 
+    // MARK: - 動画
+
+    /// 動画用のバッファに描く。
+    ///
+    /// 色空間は名前で指定せず、バッファに記録した色の情報から決めさせる。`itur_709` を指定すると
+    /// 再生側の解釈とガンマが食い違い、写真より明るい動画になる。
+    func draw(_ image: CIImage, to buffer: CVPixelBuffer) -> Bool {
+        CVBufferSetAttachments(buffer, [
+            kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+            kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
+            kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+        ] as CFDictionary, .shouldPropagate)
+        do {
+            _ = try context.startTask(toRender: image, to: CIRenderDestination(pixelBuffer: buffer)).waitUntilCompleted()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - 色
 
     private func applyColor(_ image: CIImage, filter: PhotoFilter, intensity: Int) -> CIImage {

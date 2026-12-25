@@ -341,9 +341,10 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "セルカ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSCameraUsageDescription = "写真を撮るためにカメラを使います。";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "撮った写真と編集した写真を保存します。";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "アルバムの写真を表示して編集するために使います。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "写真と動画を撮るためにカメラを使います。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "動画に音声を入れるためにマイクを使います。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "撮った写真と動画、編集した写真を保存します。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "アルバムの写真と動画を表示し、写真を編集するために使います。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -368,9 +369,10 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "セルカ";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSCameraUsageDescription = "写真を撮るためにカメラを使います。";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "撮った写真と編集した写真を保存します。";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "アルバムの写真を表示して編集するために使います。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "写真と動画を撮るためにカメラを使います。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "動画に音声を入れるためにマイクを使います。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "撮った写真と動画、編集した写真を保存します。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "アルバムの写真と動画を表示し、写真を編集するために使います。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
