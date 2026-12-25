@@ -146,9 +146,10 @@ final class SelcaUITests: XCTestCase {
         shutter.tap()
         let timer = app.descendants(matching: .any)["camera.timer"].firstMatch
         XCTAssert(waitAllowingPhotoAccess(for: timer))
-        // 録画を中断させるボタンは、録画中は隠して押せなくする。
-        XCTAssertFalse(button("tab.album").isHittable)
-        XCTAssertFalse(button("camera.flip").isHittable)
+        // 録画を中断させるボタンは、録画中は出さない。
+        for hidden in ["tab.album", "camera.aspect", "camera.microphone", "camera.flip"] {
+            XCTAssertFalse(button(hidden).exists, hidden)
+        }
         pickFilter("ichigo")
         let hasSeconds = NSPredicate { _, _ in (timer.value as? String).map { $0 != "0秒" } ?? false }
         wait(for: [XCTNSPredicateExpectation(predicate: hasSeconds, object: nil)], timeout: 20)

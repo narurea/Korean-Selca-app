@@ -21,10 +21,10 @@ extension Int {
 extension View {
     /// 場所は空けたまま隠す。まわりのボタンを動かさないため。
     ///
-    /// `disabled` は使わない。`accessibilityHidden` と同時に戻すと、表示し直したボタンが
-    /// アクセシビリティ経由の操作に反応しなくなることがある(iOS 27.3)。
+    /// 透明にするだけでは、録画の後に反応しないボタンが残ることがある。隠すたびに作り直して防ぐ。
+    @ViewBuilder
     func hiddenInPlace(_ isHidden: Bool) -> some View {
-        opacity(isHidden ? 0 : 1).allowsHitTesting(!isHidden).accessibilityHidden(isHidden)
+        if isHidden { hidden() } else { self }
     }
 }
 
