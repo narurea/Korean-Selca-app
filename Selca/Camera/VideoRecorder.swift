@@ -61,14 +61,14 @@ final class VideoRecorder: @unchecked Sendable {
         }
     }
 
-    /// 一時ファイルの場所を返す。片付けは受け取った側が行う。
-    func finish() async throws -> URL {
+    /// 一時ファイルの場所と、最初のコマを返す。ファイルの片付けは受け取った側が行う。
+    func finish() async throws -> (url: URL, firstFrame: CIImage?) {
         let finished = lock.withLock {
             defer { take = nil }
             return take
         }
         guard let finished else { throw Failure.empty }
-        return try await finished.close()
+        return (try await finished.close(), finished.firstFrame.map { CIImage(cvPixelBuffer: $0) })
     }
 
     /// 書き出しの用意には時間がかかるので、用意に使ったコマは録らず、次のコマから録る。
@@ -101,6 +101,8 @@ private final class Take {
     let uprightSize: CGSize
     var requestedAt: CMTime?
     private(set) var hasFailed = false
+    /// 動画に残した最初のコマ。
+    private(set) var firstFrame: CVPixelBuffer?
 
     private let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
     private var writer: AVAssetWriter?
@@ -174,6 +176,7 @@ private final class Take {
         // 書き込みが追いつかないコマは捨てる。時刻は正しいので、映像と音はずれない。
         guard video.isReadyForMoreMediaData else { return }
         if adaptor.append(buffer, withPresentationTime: time) {
+            if firstFrame == nil { firstFrame = buffer }
             lastTime = time
         } else if writer.status == .failed {
             hasFailed = true

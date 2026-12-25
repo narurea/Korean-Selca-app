@@ -238,9 +238,7 @@ struct CameraView: View {
     private var savedItem: some View {
         if let saved = model.latestSaved {
             Button { tab = .album } label: {
-                Image(uiImage: saved.image)
-                    .resizable()
-                    .scaledToFill()
+                savedImage(saved)
                     .frame(
                         width: model.labelTilt.isSideways ? 72 : 54,
                         height: model.labelTilt.isSideways ? 54 : 72
@@ -262,10 +260,19 @@ struct CameraView: View {
             .padding(12)
             .accessibilityLabel(saved.isVideo ? "保存した動画をアルバムで見る" : "保存した写真をアルバムで見る")
             .accessibilityIdentifier("camera.saved")
-            .task(id: saved.image) {
+            .task(id: saved.id) {
                 guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
                 model.clearLatestSaved()
             }
+        }
+    }
+
+    @ViewBuilder
+    private func savedImage(_ saved: CameraModel.SavedItem) -> some View {
+        if let image = saved.image {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            Theme.muted
         }
     }
 
@@ -439,6 +446,8 @@ struct CameraView: View {
             Alert(title: Text("カメラを起動できませんでした"), message: Text("ほかのアプリがカメラを使っていないか確認してください。"))
         case .capture:
             Alert(title: Text("撮影できませんでした"), message: Text("もう一度お試しください。"))
+        case .tooShort:
+            Alert(title: Text("録画できませんでした"), message: Text("短すぎて、映像が入る前に止まりました。もう少し長く録ってください。"))
         case .save:
             Alert(title: Text("保存できませんでした"), message: Text("空き容量を確認して、もう一度お試しください。"))
         case .saveDenied:

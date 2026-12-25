@@ -26,6 +26,11 @@ final class VideoRecorderTests: XCTestCase {
         let sounds = try await video.loadTracks(withMediaType: .audio)
         XCTAssertEqual(sounds.count, 1)
 
+        // 保存の表示に使う最初のコマも、動画と同じ向き。
+        let first = try XCTUnwrap(firstFrame)
+        XCTAssertEqual(first.extent.size, CGSize(width: 1280, height: 720))
+        XCTAssertGreaterThan(try color(of: first, at: CGPoint(x: 0.95, y: 0.05)).b, 0.6)
+
         let frame = try await self.frame(of: video, at: 0.5)
         XCTAssertGreaterThan(try color(of: frame, at: CGPoint(x: 0.95, y: 0.05)).b, 0.6)
         XCTAssertGreaterThan(try color(of: frame, at: CGPoint(x: 0.05, y: 0.05)).r, 0.8)
@@ -151,8 +156,11 @@ final class VideoRecorderTests: XCTestCase {
         return last
     }
 
+    private var firstFrame: CIImage?
+
     private func finish() async throws -> AVURLAsset {
-        let url = try await recorder.finish()
+        let url: URL
+        (url, firstFrame) = try await recorder.finish()
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return AVURLAsset(url: url)
     }

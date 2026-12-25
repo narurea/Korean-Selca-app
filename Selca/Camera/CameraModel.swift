@@ -20,12 +20,14 @@ final class CameraModel {
     }
 
     enum Failure: Identifiable {
-        case camera, capture, saveDenied, save, microphoneDenied
+        case camera, capture, tooShort, saveDenied, save, microphoneDenied
         var id: Self { self }
     }
 
     struct SavedItem {
-        let image: UIImage
+        let id = UUID()
+        /// 作れなくても、保存できたことは伝える。
+        let image: UIImage?
         let isVideo: Bool
     }
 
@@ -272,8 +274,8 @@ final class CameraModel {
         do {
             let data = try await Self.develop(shot, look: look, aspect: aspect)
             try await PhotoSaver.save(data)
-            latestSaved = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 240, height: 320))
-                .map { SavedItem(image: $0, isVideo: false) }
+            let image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 240, height: 320))
+            latestSaved = SavedItem(image: image, isVideo: false)
         } catch PhotoSaver.Failure.denied {
             failure = .saveDenied
         } catch {
@@ -359,13 +361,13 @@ final class CameraModel {
         let background = BackgroundTime()
         defer { background.end() }
         do {
-            let url = try await recorder.finish()
+            let (url, firstFrame) = try await recorder.finish()
             defer { try? FileManager.default.removeItem(at: url) }
-            let image = await Self.firstFrame(of: url)
             try await PhotoSaver.saveVideo(at: url)
-            latestSaved = image.map { SavedItem(image: $0, isVideo: true) }
+            latestSaved = SavedItem(image: await Self.thumbnail(of: firstFrame), isVideo: true)
         } catch VideoRecorder.Failure.empty {
             // 最初のコマが届く前に止めたので、残すものがない。
+            failure = .tooShort
         } catch PhotoSaver.Failure.denied {
             failure = .saveDenied
         } catch {
@@ -393,11 +395,8 @@ final class CameraModel {
         feed.setLight(isRecording && flash && position == .back)
     }
 
-    private nonisolated static func firstFrame(of url: URL) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.maximumSize = CGSize(width: 320, height: 320)
-        guard let frame = try? await generator.image(at: .zero).image else { return nil }
-        return UIImage(cgImage: frame)
+    private nonisolated static func thumbnail(of frame: CIImage?) async -> UIImage? {
+        frame.flatMap { LookRenderer.shared.cgImage(from: $0.scaledDown(toFit: 320)) }.map { UIImage(cgImage: $0) }
     }
 
     // MARK: - 映像
