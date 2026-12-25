@@ -24,6 +24,7 @@ struct OverlayButtonLabel: View {
             }
         }
         .foregroundStyle(isOn ? Theme.ink : .white)
+        .turnsWithDevice()
         .frame(width: 44, height: 44)
         .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.28)), in: Circle())
         .contentShape(Circle())

@@ -17,11 +17,13 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     // sessionQueue でのみ触る。
     private var input: AVCaptureDeviceInput?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var pendingPhoto: CheckedContinuation<CIImage, Error>?
 
     // lock で守る。
     private let lock = NSLock()
     private var frameHandler: (@Sendable (CIImage) -> Void)?
+    private var rotationHandler: (@Sendable (Int) -> Void)?
     private var latestFrame: CIImage?
 
     override init() {
@@ -34,6 +36,10 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
 
     func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void) {
         lock.withLock { frameHandler = handler }
+    }
+
+    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void) {
+        lock.withLock { rotationHandler = handler }
     }
 
     func requestAccess() async -> Bool {
@@ -64,11 +70,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot {
         let image = silent ? try await captureFrame(torch: flash) : try await capturePhoto(flash: flash)
         let rotation = try await onSessionQueue { [self] in
-            let captureAngle = rotationCoordinator?.videoRotationAngleForHorizonLevelCapture ?? 90
-            return CaptureGeometry.uprightRotation(
-                captureAngle: Double(captureAngle),
-                mirrored: input?.device.position == .front
-            )
+            rotationCoordinator.map { Self.uprightRotation($0, mirrored: input?.device.position == .front) } ?? 0
         }
         return CameraShot(image: image, uprightRotation: rotation)
     }
@@ -184,7 +186,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         }
         try selectFormat(for: device)
         alignConnections(mirrored: devicePosition == .front)
-        rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        observeRotation(of: device)
         // 切り替え直後に、前のカメラの映像が写真として保存されるのを防ぐ。
         lock.withLock { latestFrame = nil }
     }
@@ -251,6 +253,25 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
                 connection.isVideoMirrored = mirrored
             }
         }
+    }
+
+    private func observeRotation(of device: AVCaptureDevice) {
+        let mirrored = device.position == .front
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        rotationCoordinator = coordinator
+        rotationObservation = coordinator.observe(
+            \.videoRotationAngleForHorizonLevelCapture, options: .initial
+        ) { [weak self] coordinator, _ in
+            guard let self else { return }
+            let handler = self.lock.withLock { self.rotationHandler }
+            handler?(Self.uprightRotation(coordinator, mirrored: mirrored))
+        }
+    }
+
+    private static func uprightRotation(_ coordinator: AVCaptureDevice.RotationCoordinator, mirrored: Bool) -> Int {
+        CaptureGeometry.uprightRotation(
+            captureAngle: Double(coordinator.videoRotationAngleForHorizonLevelCapture), mirrored: mirrored
+        )
     }
 
     @objc private func sessionFailed(_ notification: Notification) {

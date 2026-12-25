@@ -62,18 +62,8 @@ struct FilterControls: View {
                 } else {
                     Theme.surface
                 }
-                LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
-                if isSelected, id != nil {
-                    Text(look.intensity, format: .number)
-                        .font(.system(size: 19, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.black.opacity(0.4))
-                }
-                Text(verbatim: name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.bottom, 6)
+                caption(name, intensity: isSelected && id != nil ? look.intensity : nil)
+                    .turnsWithDevice()
             }
             .frame(width: 70, height: 70)
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -87,6 +77,24 @@ struct FilterControls: View {
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("filter.\(key)")
+    }
+
+    private func caption(_ name: String, intensity: Int?) -> some View {
+        ZStack(alignment: .bottom) {
+            LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+            if let intensity {
+                Text(intensity, format: .number)
+                    .font(.system(size: 19, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.black.opacity(0.4))
+            }
+            Text(verbatim: name)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.bottom, 6)
+        }
+        .frame(width: 70, height: 70)
     }
 }
 
@@ -129,6 +137,7 @@ struct EffectControls: View {
                 Text(effect.title).font(.system(size: 11, weight: .medium))
             }
             .foregroundStyle(Theme.ink)
+            .turnsWithDevice()
             .frame(width: 74, height: 70)
             .background(isSelected ? Color.white : Theme.surface, in: RoundedRectangle(cornerRadius: 14))
             .overlay {

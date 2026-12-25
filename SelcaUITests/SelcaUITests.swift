@@ -61,6 +61,31 @@ final class SelcaUITests: XCTestCase {
         XCTAssert(button("tab.album").waitForExistence(timeout: 20))
     }
 
+    /// 横に持つと、ボタンの位置はそのままで文字だけが回る。
+    func testLabelsTurnWithDevice() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let shutter = button("camera.shutter")
+        let album = button("tab.album")
+        XCTAssert(shutter.waitForExistence(timeout: 20))
+        let shutterFrame = shutter.frame
+        XCTAssertLessThan(album.frame.height, album.frame.width)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let turned = NSPredicate { _, _ in album.frame.height > album.frame.width }
+        wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 10)
+        XCTAssertEqual(shutter.frame, shutterFrame)
+        attachScreenshot("7-sideways")
+
+        button("panel.filters").tap()
+        button("filter.ichigo").tap()
+        attachScreenshot("8-sideways-filters")
+        button("panel.close").tap()
+        button("panel.effects").tap()
+        attachScreenshot("9-sideways-effects")
+    }
+
     private func button(_ identifier: String) -> XCUIElement {
         app.buttons[identifier].firstMatch
     }

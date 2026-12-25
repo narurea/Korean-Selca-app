@@ -49,6 +49,14 @@ public enum CaptureGeometry {
         return angle
     }
 
+    /// 縦向きに固定した画面の文字を、持ち方に合わせて回す角度(時計回り、度)。
+    ///
+    /// 映像を起こす回転とは逆向きになる。近い方へ回るよう、`current` からの続きの角度で返す。
+    public static func labelTilt(uprightRotation: Int, from current: Int) -> Int {
+        let turn = ((-uprightRotation - current) % 360 + 360) % 360
+        return current + (turn > 180 ? turn - 360 : turn)
+    }
+
     /// プレビュー上の位置(左上が原点、0...1)を、ピントと露出の座標へ変換する。
     /// カメラ側の座標はセンサーの向き、つまり横持ちが基準。
     public static func focusPoint(x: Double, y: Double, mirrored: Bool) -> (x: Double, y: Double) {

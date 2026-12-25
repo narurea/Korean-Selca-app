@@ -2,17 +2,46 @@
 import CoreImage
 import UIKit
 
-/// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに流す。
+/// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに流す。持ち方はシミュレータの向きに従う。
 final class SimulatedCamera: CameraFeed, @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "selca.camera.simulated")
     private var handler: (@Sendable (CIImage) -> Void)?
+    private var rotationHandler: (@Sendable (Int) -> Void)?
+    private var uprightRotation = 0
     private var timer: DispatchSourceTimer?
     private var scene: CIImage?
     private var zoom: CGFloat = 1
 
     func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void) {
         lock.withLock { self.handler = handler }
+    }
+
+    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void) {
+        lock.withLock { rotationHandler = handler }
+        Task { @MainActor in
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(orientationChanged),
+                name: UIDevice.orientationDidChangeNotification, object: nil
+            )
+        }
+    }
+
+    @MainActor @objc private func orientationChanged() {
+        let rotation: Int
+        switch UIDevice.current.orientation {
+        case .portrait: rotation = 0
+        case .landscapeRight: rotation = 90
+        case .portraitUpsideDown: rotation = 180
+        case .landscapeLeft: rotation = 270
+        default: return
+        }
+        let handler = lock.withLock {
+            uprightRotation = rotation
+            return rotationHandler
+        }
+        handler?(rotation)
     }
 
     func requestAccess() async -> Bool { true }
@@ -42,8 +71,9 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
     }
 
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot {
-        guard let frame = lock.withLock({ currentFrame() }) else { throw CameraError.captureFailed }
-        return CameraShot(image: frame, uprightRotation: 0)
+        let (frame, rotation) = lock.withLock { (currentFrame(), uprightRotation) }
+        guard let frame else { throw CameraError.captureFailed }
+        return CameraShot(image: frame, uprightRotation: rotation)
     }
 
     func setZoom(_ factor: CGFloat) async -> CGFloat {

@@ -23,6 +23,8 @@ enum CameraError: Error {
 protocol CameraFeed: AnyObject, Sendable {
     /// 縦向きに揃えた映像が届く。任意のスレッドから呼ばれる。
     func setFrameHandler(_ handler: @escaping @Sendable (CIImage) -> Void)
+    /// 端末の持ち方が変わると、`CameraShot.uprightRotation` と同じ角度が届く。任意のスレッドから呼ばれる。
+    func setRotationHandler(_ handler: @escaping @Sendable (Int) -> Void)
     func requestAccess() async -> Bool
     func start(position: CameraPosition) async throws
     func stop()

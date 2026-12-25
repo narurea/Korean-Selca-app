@@ -31,6 +31,9 @@ struct CameraView: View {
             }
         }
         .background { ScreenBrightness(isBoosted: model.isScreenLit) }
+        .environment(\.labelTilt, model.labelTilt)
+        // 見本の写真も、いまの持ち方で撮り直す。
+        .onChange(of: model.labelTilt) { if panel == .filters { model.refreshThumbnails() } }
         .task(id: scenePhase) {
             switch scenePhase {
             case .active: await model.start()
@@ -47,7 +50,7 @@ struct CameraView: View {
     private var preview: some View {
         PreviewSurfaceView(surface: model.surface)
             .overlay { touchArea }
-            .overlay(alignment: .top) { filterName }
+            .overlay { filterName }
             .overlay(alignment: .top) { topBar }
             .overlay(alignment: .bottom) { zoomLabel }
             .overlay(alignment: .bottomLeading) { savedPhoto }
@@ -120,13 +123,25 @@ struct CameraView: View {
     @ViewBuilder
     private var filterName: some View {
         if isNameVisible, let filter = model.look.filter {
-            VStack(spacing: 3) {
-                Text(verbatim: filter.name).font(.system(size: 24, weight: .bold))
-                Text(verbatim: filter.caption).font(.system(size: 13, weight: .medium))
+            GeometryReader { geometry in
+                let size = geometry.size
+                let isSideways = model.labelTilt.isSideways
+                VStack(spacing: 3) {
+                    Text(verbatim: filter.name).font(.system(size: 24, weight: .bold))
+                    Text(verbatim: filter.caption).font(.system(size: 13, weight: .medium))
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.45), radius: 5)
+                // 縦持ちでは上のボタンを避ける。横持ちでは映像の長い辺が上に来るので、端に寄せる。
+                .padding(.top, isSideways ? 28 : 84)
+                .frame(
+                    width: isSideways ? size.height : size.width,
+                    height: isSideways ? size.width : size.height,
+                    alignment: .top
+                )
+                .turnsWithDevice()
+                .position(x: size.width / 2, y: size.height / 2)
             }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 5)
-            .padding(.top, 84)
             .allowsHitTesting(false)
             .transition(.opacity)
         }
@@ -139,6 +154,7 @@ struct CameraView: View {
             Text(verbatim: "\(Double(model.zoom).formatted(.number.precision(.fractionLength(0...1))))x")
                 .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white)
+                .turnsWithDevice()
                 .frame(width: 44, height: 44)
                 .background(.black.opacity(0.28), in: Circle())
         }
@@ -156,6 +172,11 @@ struct CameraView: View {
                 Image(uiImage: photo)
                     .resizable()
                     .scaledToFill()
+                    .frame(
+                        width: model.labelTilt.isSideways ? 72 : 54,
+                        height: model.labelTilt.isSideways ? 54 : 72
+                    )
+                    .turnsWithDevice()
                     .frame(width: 54, height: 72)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white, lineWidth: 2) }
@@ -218,6 +239,7 @@ struct CameraView: View {
                 flipButton {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 19, weight: .medium))
+                        .turnsWithDevice()
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
@@ -239,6 +261,8 @@ struct CameraView: View {
                 Text(title).font(.system(size: 11, weight: .medium))
             }
             .foregroundStyle(Theme.ink)
+            .fixedSize()
+            .turnsWithDevice()
             .frame(width: 72, height: 60)
             .contentShape(Rectangle())
         }

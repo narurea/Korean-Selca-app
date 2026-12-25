@@ -31,6 +31,8 @@ final class CameraModel {
     /// 自撮りのフラッシュ代わりに、画面を白く光らせている間 true。
     private(set) var isScreenLit = false
     private(set) var latestPhoto: UIImage?
+    /// 画面の文字とアイコンを、持ち方に合わせて回す角度(時計回り、度)。
+    private(set) var labelTilt = 0
     var failure: Failure?
 
     let surface = PreviewSurface()
@@ -59,6 +61,9 @@ final class CameraModel {
                 defer { gate.leave() }
                 self?.display(frame)
             }
+        }
+        feed.setRotationHandler { [weak self] rotation in
+            Task { @MainActor in self?.turnLabels(uprightRotation: rotation) }
         }
     }
 
@@ -186,6 +191,11 @@ final class CameraModel {
             guard let data = renderer.jpeg(from: finished) else { throw CameraError.captureFailed }
             return data
         }.value
+    }
+
+    private func turnLabels(uprightRotation: Int) {
+        let tilt = CaptureGeometry.labelTilt(uprightRotation: uprightRotation, from: labelTilt)
+        if tilt != labelTilt { labelTilt = tilt }
     }
 
     private func display(_ frame: CIImage) {

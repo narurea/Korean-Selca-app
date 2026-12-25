@@ -161,6 +161,23 @@ final class CaptureGeometryTests: XCTestCase {
         XCTAssertEqual(CaptureGeometry.uprightRotation(captureAngle: 270, mirrored: true), 180)
     }
 
+    func testLabelsTurnAgainstTheImage() {
+        // 端末の上側を左に倒すと、文字の上は画面の右側になる。前後どちらのカメラでも同じ。
+        let back = CaptureGeometry.uprightRotation(captureAngle: 0, mirrored: false)
+        let front = CaptureGeometry.uprightRotation(captureAngle: 180, mirrored: true)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: back, from: 0), 90)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: front, from: 0), 90)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 90, from: 0), -90)
+    }
+
+    func testLabelsTurnTheShortWay() {
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 270, from: 90), 90)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 0, from: 90), 0)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 90, from: 180), 270)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 0, from: 270), 360)
+        XCTAssertEqual(CaptureGeometry.labelTilt(uprightRotation: 0, from: -270), -360)
+    }
+
     func testFocusPointFollowsMirroring() {
         // 画面の左上をタップした場合。
         XCTAssert(CaptureGeometry.focusPoint(x: 0, y: 0, mirrored: false) == (0, 1))
