@@ -44,6 +44,8 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         lock.withLock { self.handlers = handlers }
     }
 
+    private var currentHandlers: CameraHandlers { lock.withLock { handlers } }
+
     func requestAccess() async -> Bool {
         await AVCaptureDevice.requestAccess(for: .video)
     }
@@ -309,8 +311,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
             \.videoRotationAngleForHorizonLevelCapture, options: .initial
         ) { [weak self] coordinator, _ in
             guard let self else { return }
-            let handlers = self.lock.withLock { self.handlers }
-            handlers.rotation(Self.uprightRotation(coordinator, mirrored: mirrored))
+            self.currentHandlers.rotation(Self.uprightRotation(coordinator, mirrored: mirrored))
         }
     }
 
@@ -321,11 +322,11 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     }
 
     @objc private func sessionInterrupted(_ notification: Notification) {
-        lock.withLock { handlers }.interruption()
+        currentHandlers.interruption()
     }
 
     @objc private func sessionFailed(_ notification: Notification) {
-        lock.withLock { handlers }.interruption()
+        currentHandlers.interruption()
         sessionQueue.async { [self] in
             if !session.isRunning {
                 session.startRunning()
@@ -345,16 +346,13 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
 extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === soundOutput {
-            lock.withLock { handlers }.sound(sampleBuffer)
+            currentHandlers.sound(sampleBuffer)
             return
         }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let frame = CIImage(cvPixelBuffer: buffer)
-        let handlers = lock.withLock {
-            latestFrame = frame
-            return self.handlers
-        }
-        handlers.frame(frame, sampleBuffer.presentationTimeStamp)
+        lock.withLock { latestFrame = frame }
+        currentHandlers.frame(frame, sampleBuffer.presentationTimeStamp)
     }
 }
 

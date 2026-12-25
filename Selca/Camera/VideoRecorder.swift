@@ -39,8 +39,8 @@ final class VideoRecorder: @unchecked Sendable {
     /// 録画中なら、録画したコマを画面に出す向きで返す。
     func append(_ frame: CIImage, at time: CMTime) -> CIImage? {
         let ready = lock.withLock { () -> (Take, Look)? in
-            guard let take, prepare(take, for: frame, at: time) else { return nil }
-            return (take, look)
+            guard let take = self.take, prepare(take, for: frame, at: time) else { return nil }
+            return (take, self.look)
         }
         guard let (take, look) = ready, let buffer = take.makeBuffer() else { return nil }
         let finished = renderer.render(frame.cropped(to: take.aspect), with: look, grainOffset: .randomGrain())
