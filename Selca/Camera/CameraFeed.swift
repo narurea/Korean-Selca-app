@@ -42,6 +42,8 @@ protocol CameraFeed: AnyObject, Sendable {
     /// 静音のときは映像の 1 コマを使うので、シャッター音が鳴らない。
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot
     func setMicrophone(_ isOn: Bool)
+    /// 先に頼んだ切り替えが終わるまで待つ。
+    func waitForSetup() async
     /// 録画中に背面のライトを点ける。
     func setLight(_ isOn: Bool)
     /// 実際に設定した倍率を返す。

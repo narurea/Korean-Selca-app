@@ -173,6 +173,45 @@ final class SelcaUITests: XCTestCase {
         XCTAssert(button("tab.photo").waitForExistence(timeout: 5))
     }
 
+    /// 写真のままシャッターを長押しすると、動画に切り替わって録り始める。離しても続き、押すと止まる。
+    func testHoldShutterToRecord() {
+        launchWithDefaultSettings()
+        let shutter = button("camera.shutter")
+        let timer = app.descendants(matching: .any)["camera.timer"].firstMatch
+        let saved = button("camera.saved")
+        XCTAssert(shutter.waitForExistence(timeout: 20))
+
+        shutter.press(forDuration: 1.5)
+        XCTAssert(waitAllowingPhotoAccess(for: timer))
+        sleep(1)
+        XCTAssert(timer.exists)
+        XCTAssertFalse(saved.exists)
+        attachScreenshot("19-hold-recording")
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: saved))
+        XCTAssertEqual(saved.label, "保存した動画をアルバムで見る")
+        XCTAssert(button("tab.video").isSelected)
+
+        // 写真に戻して短く押せば、これまでどおり写真を撮る。
+        button("tab.photo").tap()
+        XCTAssert(saved.waitForNonExistence(timeout: 10))
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: saved))
+        XCTAssertEqual(saved.label, "保存した写真をアルバムで見る")
+
+        // フィルターを開いたままでも録れる。指がボタンの外へずれて離れても、次の一押しで止まる。
+        button("panel.filters").tap()
+        XCTAssert(button("panel.close").waitForExistence(timeout: 5))
+        XCTAssert(saved.waitForNonExistence(timeout: 10))
+        shutter.press(forDuration: 1.5, thenDragTo: app.descendants(matching: .any)["camera.preview"].firstMatch)
+        XCTAssert(timer.waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssert(timer.exists)
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: saved))
+        XCTAssertEqual(saved.label, "保存した動画をアルバムで見る")
+    }
+
     /// アルバムの中でいちばん新しい写真(photo)か動画(video)。
     private func latest(_ kind: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "album.\(kind).")).firstMatch

@@ -72,6 +72,7 @@ final class CameraModel {
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var uprightRotation = 0
     private var microphonePermission = Permission.unknown
+    @ObservationIgnored private var microphoneTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
 
     init(
@@ -281,6 +282,9 @@ final class CameraModel {
         recording = .preparing
         // 録り終えてから保存できないと困るので、許可は先に確かめる。
         let canSave = await PhotoSaver.requestAccess()
+        // 写真から切り替えた直後でも、マイクが入ってから録り始める。
+        await microphoneTask?.value
+        await feed.waitForSetup()
         guard canSave, isActive, mode == .video else {
             recording = .idle
             if !canSave { failure = .saveDenied }
@@ -329,7 +333,7 @@ final class CameraModel {
             feed.setMicrophone(usesMicrophone)
             return
         }
-        Task {
+        microphoneTask = Task {
             microphonePermission = await feed.requestMicrophoneAccess() ? .granted : .denied
             feed.setMicrophone(usesMicrophone)
         }

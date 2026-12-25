@@ -51,6 +51,7 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
         }
     }
 
+    func waitForSetup() async {}
     func setLight(_ isOn: Bool) {}
 
     func start(position: CameraPosition) async throws {

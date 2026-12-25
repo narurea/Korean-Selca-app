@@ -15,6 +15,9 @@ struct CameraView: View {
     @State private var notice: Notice?
     @State private var pinchStart: CGFloat?
     @State private var focusPoint: CGPoint?
+    @State private var holdTask: Task<Void, Never>?
+    /// 長押しで録画を始めた後、まだ指を離していない間 true。
+    @State private var isHoldingShutter = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -113,9 +116,9 @@ struct CameraView: View {
             .accessibilityLabel("比率")
             .accessibilityValue(Text(verbatim: model.aspect.label))
             .accessibilityIdentifier("camera.aspect")
-            .hiddenInPlace(model.isRecording)
+            .hiddenInPlace(model.recording != .idle)
             Spacer()
-            soundButton.hiddenInPlace(model.isRecording)
+            soundButton.hiddenInPlace(model.recording != .idle)
             Spacer()
             flipButton { OverlayButtonLabel(systemImage: "arrow.triangle.2.circlepath") }
         }
@@ -337,6 +340,8 @@ struct CameraView: View {
 
     private func shutter(size: CGFloat) -> some View {
         Button {
+            // 長押しで録り始めた後に指を離しても、録画は続ける。
+            guard !isHoldingShutter else { return }
             Task {
                 if !isVideo {
                     await model.shoot()
@@ -349,14 +354,41 @@ struct CameraView: View {
         } label: {
             EmptyView()
         }
-        .buttonStyle(ShutterButtonStyle(size: size, isVideo: isVideo, isRecording: model.isRecording))
-        .disabled(
-            model.isCapturing || model.permission != .granted
-                || model.recording == .preparing || model.recording == .saving
-        )
+        .buttonStyle(ShutterButtonStyle(
+            size: size, isVideo: isVideo, isRecording: model.isRecording, onPressChange: shutterPressChanged
+        ))
+        // 録画の準備中は、長押しの途中でもある。無効にすると押している指が途切れるので、そのままにする。
+        .disabled(model.isCapturing || model.permission != .granted || model.recording == .saving)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isCapturing) { _, isCapturing in isCapturing }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isHoldingShutter) { _, isHolding in isHolding }
         .accessibilityLabel(isVideo ? (model.isRecording ? "録画を停止" : "録画を開始") : "撮影")
+        .accessibilityActions {
+            if !isVideo { Button("動画を撮る", action: switchToVideoAndRecord) }
+        }
         .accessibilityIdentifier("camera.shutter")
+    }
+
+    /// 写真のままシャッターを押し続けると、動画に切り替えて録り始める。
+    private func shutterPressChanged(_ isPressed: Bool) {
+        holdTask?.cancel()
+        guard isPressed else {
+            // 離したときのボタンの処理が済んでから戻す。
+            Task { isHoldingShutter = false }
+            return
+        }
+        isHoldingShutter = false
+        guard !isVideo else { return }
+        holdTask = Task {
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            isHoldingShutter = true
+            switchToVideoAndRecord()
+        }
+    }
+
+    private func switchToVideoAndRecord() {
+        model.setMode(.video)
+        tab = .video
+        Task { await model.startRecording() }
     }
 
     private func flipButton(@ViewBuilder label: () -> some View) -> some View {
@@ -367,7 +399,7 @@ struct CameraView: View {
         }
         .accessibilityLabel("カメラを切り替える")
         .accessibilityIdentifier("camera.flip")
-        .hiddenInPlace(model.isRecording)
+        .hiddenInPlace(model.recording != .idle)
     }
 
     private func show(_ notice: Notice) {
@@ -422,6 +454,7 @@ private struct ShutterButtonStyle: ButtonStyle {
     let size: CGFloat
     let isVideo: Bool
     let isRecording: Bool
+    let onPressChange: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         let color = isVideo ? Theme.record : Theme.accent
@@ -438,6 +471,7 @@ private struct ShutterButtonStyle: ButtonStyle {
         .contentShape(Circle())
         .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
         .animation(.easeInOut(duration: 0.2), value: isRecording)
+        .onChange(of: configuration.isPressed) { onPressChange(configuration.isPressed) }
     }
 }
 

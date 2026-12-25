@@ -140,6 +140,10 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         }
     }
 
+    func waitForSetup() async {
+        try? await onSessionQueue {}
+    }
+
     private func addMicrophone() {
         guard let device = AVCaptureDevice.default(for: .audio),
               let microphone = try? AVCaptureDeviceInput(device: device)
