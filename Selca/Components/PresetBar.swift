@@ -34,10 +34,8 @@ struct PresetBar: View {
         }
         .frame(height: side)
         .animation(.easeOut(duration: 0.2), value: presets.list)
-        .probeHaptics {
-            $0.sensoryFeedback(.selection, trigger: tapCount)
-                .sensoryFeedback(.success, trigger: presets.list)
-        }
+        .sensoryFeedback(.selection, trigger: tapCount)
+        .sensoryFeedback(.success, trigger: presets.list)
     }
 
     private func cell(_ preset: Look, index: Int) -> some View {

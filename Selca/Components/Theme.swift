@@ -18,17 +18,7 @@ extension Int {
     }
 }
 
-/// 調査用: 起動時の引数で作りを替える。
-enum Probe {
-    static func has(_ name: String) -> Bool { CommandLine.arguments.contains("probe=\(name)") }
-}
-
 extension View {
-    @ViewBuilder
-    func probeHaptics(@ViewBuilder _ add: (Self) -> some View) -> some View {
-        if Probe.has("noHaptics") { self } else { add(self) }
-    }
-
     /// 場所は空けたまま隠す。まわりのボタンを動かさないため。
     ///
     /// 透明にするだけでは、録画の後に反応しないボタンが残ることがある。隠すたびに作り直して防ぐ。

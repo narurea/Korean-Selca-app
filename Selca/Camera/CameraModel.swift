@@ -75,8 +75,6 @@ final class CameraModel {
     private(set) var latestSaved: SavedItem?
     /// 画面の文字とアイコンを、持ち方に合わせて回す角度(時計回り、度)。
     private(set) var labelTilt = 0
-    /// 調査用: 最初の映像が届いたか。
-    private(set) var hasFrame = false
     var failure: Failure?
 
     let surface = PreviewSurface()
@@ -413,10 +411,7 @@ final class CameraModel {
         guard isActive else { return }
         let isFirst = latestFrame == nil
         latestFrame = frame
-        if isFirst {
-            refreshThumbnails()
-            hasFrame = true
-        }
+        if isFirst { refreshThumbnails() }
         surface.show(recorded ?? renderer.render(
             // 高画質の映像でも、画面に出す分は軽くする。
             frame.cropped(to: aspect).scaledDown(toFit: 1920, highQuality: false),

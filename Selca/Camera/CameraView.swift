@@ -27,7 +27,7 @@ struct CameraView: View {
             } else {
                 preview
             }
-            controls.frame(height: 232).id(Probe.has("rebuild") && model.hasFrame)
+            controls.frame(height: 232)
         }
         .overlay {
             if model.isScreenLit {
@@ -380,10 +380,8 @@ struct CameraView: View {
         ))
         // 録画の準備中は、長押しの途中でもある。無効にすると押している指が途切れるので、そのままにする。
         .disabled(model.isCapturing || model.permission != .granted || model.recording == .saving)
-        .probeHaptics {
-            $0.sensoryFeedback(.impact(weight: .light), trigger: model.isCapturing) { _, isCapturing in isCapturing }
-                .sensoryFeedback(.impact(weight: .medium), trigger: isHoldingShutter) { _, isHolding in isHolding }
-        }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.isCapturing) { _, isCapturing in isCapturing }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isHoldingShutter) { _, isHolding in isHolding }
         .accessibilityLabel(isVideo ? (model.isRecording ? "録画を停止" : "録画を開始") : "撮影")
         .accessibilityActions {
             if !isVideo { Button("動画を撮る", action: switchToVideoAndRecord) }
