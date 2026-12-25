@@ -4,18 +4,19 @@ import SwiftUI
 
 struct EditorView: View {
     private enum Tool {
-        case filters, effects
+        case filters, effects, presets
     }
 
     @State private var model: EditorModel
     @State private var tool = Tool.filters
     @State private var isConfirmingDiscard = false
     @State private var saveCount = 0
+    @State private var notice: Notice?
 
     @Environment(\.dismiss) private var dismiss
 
-    init(asset: PHAsset) {
-        _model = State(initialValue: EditorModel(asset: asset))
+    init(asset: PHAsset, presets: Presets) {
+        _model = State(initialValue: EditorModel(asset: asset, presets: presets))
     }
 
     var body: some View {
@@ -26,6 +27,7 @@ struct EditorView: View {
         }
         .background(Theme.background.ignoresSafeArea())
         .task { await model.load() }
+        .onChange(of: model.presets.list) { model.refreshThumbnails() }
         .sensoryFeedback(.success, trigger: saveCount)
         .confirmationDialog("編集内容を保存していません", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
             Button("保存せずに戻る", role: .destructive) { dismiss() }
@@ -126,15 +128,32 @@ struct EditorView: View {
             switch tool {
             case .filters: FilterControls(look: $model.look, thumbnails: model.thumbnails)
             case .effects: EffectControls(look: $model.look)
+            case .presets: presetControls
             }
-            HStack(spacing: 40) {
+            HStack(spacing: 20) {
                 toolButton("フィルター", .filters, identifier: "editor.filters")
                 toolButton("エフェクト", .effects, identifier: "editor.effects")
+                toolButton("プリセット", .presets, identifier: "editor.presets")
             }
         }
         .padding(.top, 14)
         .padding(.bottom, 4)
         .disabled(model.state != .ready)
+    }
+
+    /// 高さは、ほかの 2 つの操作部に揃える。
+    private var presetControls: some View {
+        VStack(spacing: 14) {
+            PresetBar(look: $model.look, presets: model.presets, thumbnails: model.thumbnails) { notice = $0 }
+            Text(verbatim: notice.map { "\($0.title)  \($0.caption)" } ?? "タップで呼び出し、＋で今の設定を登録")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 16)
+        }
+        .frame(height: 120)
+        .onDisappear { notice = nil }
     }
 
     private func toolButton(_ title: LocalizedStringKey, _ target: Tool, identifier: String) -> some View {

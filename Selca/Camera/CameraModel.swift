@@ -37,16 +37,23 @@ final class CameraModel {
 
     let surface = PreviewSurface()
     let thumbnails = FilterThumbnails()
+    let presets: Presets
 
     @ObservationIgnored private let feed: CameraFeed
     @ObservationIgnored private let store: PreferenceStore
     @ObservationIgnored private let renderer = LookRenderer.shared
     @ObservationIgnored private var latestFrame: CIImage?
     @ObservationIgnored private var isActive = false
+    @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
 
-    init(feed: CameraFeed = CameraModel.defaultFeed(), store: PreferenceStore = PreferenceStore()) {
+    init(
+        feed: CameraFeed = CameraModel.defaultFeed(),
+        store: PreferenceStore = PreferenceStore(),
+        presets: Presets? = nil
+    ) {
         self.feed = feed
         self.store = store
+        self.presets = presets ?? Presets()
         let saved = store.load()
         look = saved.look
         silent = saved.silent
@@ -86,7 +93,7 @@ final class CameraModel {
         do {
             try await feed.start(position: position)
             // 許可の確認や起動を待つ間に画面を離れていたら、カメラを止め直す。
-            if !isActive { feed.stop() }
+            if isActive { refreshThumbnailsSoon() } else { feed.stop() }
         } catch {
             failure = .camera
         }
@@ -105,6 +112,7 @@ final class CameraModel {
         do {
             try await feed.start(position: position)
             zoom = await feed.setZoom(1)
+            refreshThumbnailsSoon()
             save()
         } catch {
             position = previous
@@ -133,7 +141,16 @@ final class CameraModel {
 
     func refreshThumbnails() {
         guard let latestFrame else { return }
-        thumbnails.update(from: latestFrame)
+        thumbnails.update(from: latestFrame, presets: presets.list)
+    }
+
+    /// カメラの起動や切り替えの直後は映像が暗いので、明るさが落ち着いてから見本を作り直す。
+    private func refreshThumbnailsSoon() {
+        thumbnailTask?.cancel()
+        thumbnailTask = Task {
+            guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
+            refreshThumbnails()
+        }
     }
 
     // MARK: - 撮影

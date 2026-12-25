@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 目盛りを左右に動かして値を決めるスライダー。
 struct RulerSlider: View {
-    let title: LocalizedStringKey
+    let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>
 

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct AlbumView: View {
     let library: PhotoLibrary
+    let presets: Presets
     @Binding var tab: RootView.Tab
 
     @Environment(\.openURL) private var openURL
@@ -32,7 +33,7 @@ struct AlbumView: View {
         }
         .task { await library.open() }
         .fullScreenCover(item: $editing) { photo in
-            EditorView(asset: photo.asset)
+            EditorView(asset: photo.asset, presets: presets)
                 .tint(Theme.accent)
                 .preferredColorScheme(.light)
         }

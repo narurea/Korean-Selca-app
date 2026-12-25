@@ -1,7 +1,7 @@
 import Foundation
 
 /// 仕上がりの設定ひとそろい。カメラと編集の両方で使い、前回の設定としても保存する。
-public struct Look: Equatable, Sendable {
+public struct Look: Hashable, Sendable {
     public static let original = Look()
     public static let intensityRange = 0...100
 
@@ -23,7 +23,7 @@ public struct Look: Equatable, Sendable {
         (filter == nil || intensity == 0) && effects == Effects()
     }
 
-    public struct Effects: Equatable, Sendable {
+    public struct Effects: Hashable, Sendable {
         public var soft: Int
         public var glow: Int
         public var grain: Int

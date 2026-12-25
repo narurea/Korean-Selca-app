@@ -166,6 +166,29 @@ final class ImageGeometryTests: XCTestCase {
     }
 }
 
+@MainActor
+final class PresetsTests: XCTestCase {
+    func testRestoresPresets() throws {
+        let name = "PresetsTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let presets = Presets(defaults: defaults)
+        XCTAssertEqual(presets.list, PresetList())
+
+        presets.list.add(Look(filterID: "ichigo", intensity: 64, effects: .init(grain: 20, brightness: -10)))
+        presets.list.add(Look(effects: .init(soft: 30)))
+        XCTAssertEqual(Presets(defaults: defaults).list, presets.list)
+    }
+
+    func testSummaryTellsPresetsApart() {
+        let look = Look(filterID: "snow", intensity: 70, effects: .init(glow: 40))
+        XCTAssertEqual(look.shortName, "snow")
+        XCTAssertEqual(look.summary, "強さ 70・にじみ 40")
+        XCTAssertEqual(Look(effects: .init(grain: 25)).shortName, "粒子")
+    }
+}
+
 final class PreferenceStoreTests: XCTestCase {
     func testRestoresLastLook() throws {
         let name = "PreferenceStoreTests"

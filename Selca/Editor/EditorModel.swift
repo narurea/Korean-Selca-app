@@ -29,14 +29,16 @@ final class EditorModel {
 
     let surface = PreviewSurface()
     let thumbnails = FilterThumbnails()
+    let presets: Presets
 
     @ObservationIgnored private let asset: PHAsset
     @ObservationIgnored private var original: CIImage?
     @ObservationIgnored private var preview: CIImage?
     private var savedLook = Look.original
 
-    init(asset: PHAsset) {
+    init(asset: PHAsset, presets: Presets) {
         self.asset = asset
+        self.presets = presets
     }
 
     var hasUnsavedChanges: Bool { look != savedLook && !look.isOriginal }
@@ -53,8 +55,13 @@ final class EditorModel {
         self.preview = preview
         aspectRatio = preview.extent.width / preview.extent.height
         state = .ready
-        thumbnails.update(from: preview)
+        refreshThumbnails()
         redraw()
+    }
+
+    func refreshThumbnails() {
+        guard let preview else { return }
+        thumbnails.update(from: preview, presets: presets.list)
     }
 
     /// 元の写真は残し、仕上げた写真を新しく保存する。

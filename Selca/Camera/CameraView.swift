@@ -12,7 +12,7 @@ struct CameraView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var panel: Panel?
-    @State private var isNameVisible = false
+    @State private var notice: Notice?
     @State private var pinchStart: CGFloat?
     @State private var focusPoint: CGPoint?
 
@@ -23,7 +23,7 @@ struct CameraView: View {
             } else {
                 preview
             }
-            controls.frame(height: 216)
+            controls.frame(height: 232)
         }
         .overlay {
             if model.isScreenLit {
@@ -32,8 +32,10 @@ struct CameraView: View {
         }
         .background { ScreenBrightness(isBoosted: model.isScreenLit) }
         .environment(\.labelTilt, model.labelTilt)
-        // 見本の写真も、いまの持ち方で撮り直す。
-        .onChange(of: model.labelTilt) { if panel == .filters { model.refreshThumbnails() } }
+        // 見本の写真は、いまの持ち方と映像で作り直す。
+        .onChange(of: model.labelTilt) { model.refreshThumbnails() }
+        .onChange(of: panel) { model.refreshThumbnails() }
+        .onChange(of: model.presets.list) { model.refreshThumbnails() }
         .task(id: scenePhase) {
             switch scenePhase {
             case .active: await model.start()
@@ -50,7 +52,7 @@ struct CameraView: View {
     private var preview: some View {
         PreviewSurfaceView(surface: model.surface)
             .overlay { touchArea }
-            .overlay { filterName }
+            .overlay { noticeText }
             .overlay(alignment: .top) { topBar }
             .overlay(alignment: .bottom) { zoomLabel }
             .overlay(alignment: .bottomLeading) { savedPhoto }
@@ -121,15 +123,18 @@ struct CameraView: View {
     }
 
     @ViewBuilder
-    private var filterName: some View {
-        if isNameVisible, let filter = model.look.filter {
+    private var noticeText: some View {
+        if let notice {
             GeometryReader { geometry in
                 let size = geometry.size
                 let isSideways = model.labelTilt.isSideways
                 VStack(spacing: 3) {
-                    Text(verbatim: filter.name).font(.system(size: 24, weight: .bold))
-                    Text(verbatim: filter.caption).font(.system(size: 13, weight: .medium))
+                    Text(verbatim: notice.title).font(.system(size: 24, weight: .bold))
+                    Text(verbatim: notice.caption).font(.system(size: 13, weight: .medium))
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 16)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.45), radius: 5)
                 // 縦持ちでは上のボタンを避ける。横持ちでは映像の長い辺が上に来るので、端に寄せる。
@@ -144,6 +149,10 @@ struct CameraView: View {
             }
             .allowsHitTesting(false)
             .transition(.opacity)
+            .task(id: notice.id) {
+                guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+                withAnimation(.easeIn(duration: 0.3)) { self.notice = nil }
+            }
         }
     }
 
@@ -199,7 +208,9 @@ struct CameraView: View {
         switch panel {
         case nil:
             VStack(spacing: 0) {
-                Spacer(minLength: 0)
+                PresetBar(look: $model.look, presets: model.presets, thumbnails: model.thumbnails, notify: show)
+                    .padding(.top, 10)
+                Spacer(minLength: 0).frame(maxHeight: 16)
                 HStack {
                     panelButton("フィルター", systemImage: "camera.filters", target: .filters)
                     Spacer()
@@ -213,8 +224,10 @@ struct CameraView: View {
             }
         case .filters:
             openPanel { FilterControls(look: $model.look, thumbnails: model.thumbnails) }
-                .task(id: model.look.filterID) { await flashFilterName() }
-                .onDisappear { isNameVisible = false }
+                .onChange(of: model.look.filterID, initial: true) {
+                    if let filter = model.look.filter { show(Notice(title: filter.name, caption: filter.caption)) }
+                }
+                .onDisappear { notice = nil }
         case .effects:
             openPanel { EffectControls(look: $model.look) }
         }
@@ -253,7 +266,6 @@ struct CameraView: View {
 
     private func panelButton(_ title: LocalizedStringKey, systemImage: String, target: Panel) -> some View {
         Button {
-            if target == .filters { model.refreshThumbnails() }
             panel = target
         } label: {
             VStack(spacing: 7) {
@@ -293,10 +305,8 @@ struct CameraView: View {
         .accessibilityIdentifier("camera.flip")
     }
 
-    private func flashFilterName() async {
-        withAnimation(.easeOut(duration: 0.15)) { isNameVisible = true }
-        guard (try? await Task.sleep(for: .seconds(1.3))) != nil else { return }
-        withAnimation(.easeIn(duration: 0.3)) { isNameVisible = false }
+    private func show(_ notice: Notice) {
+        withAnimation(.easeOut(duration: 0.15)) { self.notice = notice }
     }
 
     // MARK: - お知らせ

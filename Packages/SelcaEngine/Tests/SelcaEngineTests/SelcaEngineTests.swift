@@ -139,6 +139,40 @@ final class LookTests: XCTestCase {
     }
 }
 
+final class PresetListTests: XCTestCase {
+    private let ichigo = Look(filterID: "ichigo", intensity: 80, effects: .init(glow: 40))
+    private let snow = Look(filterID: "snow")
+
+    func testKeepsUpToFiveInOrder() {
+        var list = PresetList()
+        for intensity in 1...7 {
+            XCTAssertEqual(list.add(Look(filterID: "snow", intensity: intensity)), intensity <= PresetList.limit)
+        }
+        XCTAssertEqual(list.looks.map(\.intensity), [1, 2, 3, 4, 5])
+        XCTAssert(list.isFull)
+        XCTAssertEqual(PresetList(list.looks + [ichigo]).looks.count, PresetList.limit)
+    }
+
+    func testRejectsOriginalAndDuplicates() {
+        var list = PresetList([ichigo])
+        XCTAssertFalse(list.add(.original))
+        XCTAssertFalse(list.add(Look(filterID: "snow", intensity: 0)))
+        XCTAssertFalse(list.add(ichigo))
+        XCTAssertEqual(list.looks, [ichigo])
+    }
+
+    func testReplaceKeepsPosition() {
+        let mono = Look(filterID: "mono")
+        var list = PresetList([ichigo, snow])
+        XCTAssert(list.replace(ichigo, with: mono))
+        XCTAssertEqual(list.looks, [mono, snow])
+        // 別の枠と同じ設定にはできない。
+        XCTAssertFalse(list.replace(mono, with: snow))
+        list.remove(mono)
+        XCTAssertEqual(list.looks, [snow])
+    }
+}
+
 final class CaptureGeometryTests: XCTestCase {
     func testCropKeepsRatioAndStaysCentered() {
         for aspect in AspectRatio.allCases {

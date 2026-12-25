@@ -14,7 +14,7 @@ struct RootView: View {
             Theme.background.ignoresSafeArea()
             switch tab {
             case .camera: CameraView(model: camera, tab: $tab)
-            case .album: AlbumView(library: library, tab: $tab)
+            case .album: AlbumView(library: library, presets: camera.presets, tab: $tab)
             }
         }
     }

@@ -86,6 +86,77 @@ final class SelcaUITests: XCTestCase {
         attachScreenshot("9-sideways-effects")
     }
 
+    /// 登録、呼び出し、上書き、削除、再起動後の復元、編集画面での利用。
+    func testPresets() {
+        app.launch()
+        XCTAssert(button("camera.shutter").waitForExistence(timeout: 20))
+        // 前の実行で残ったプリセットを消す。
+        while button("preset.0").exists { choose("削除", fromMenuOf: "preset.0") }
+
+        pickFilter("ichigo")
+        button("preset.add").tap()
+        XCTAssert(button("preset.0").waitForExistence(timeout: 5))
+        XCTAssert(button("preset.0").isSelected)
+        XCTAssertFalse(button("preset.1").exists)
+
+        pickFilter("mono")
+        XCTAssertFalse(button("preset.0").isSelected)
+        button("preset.add").tap()
+        XCTAssert(button("preset.1").waitForExistence(timeout: 5))
+
+        button("preset.0").tap()
+        XCTAssert(button("preset.0").isSelected)
+        XCTAssertFalse(button("preset.1").isSelected)
+        attachScreenshot("10-presets")
+        button("preset.0").tap()
+        XCTAssertFalse(button("preset.0").isSelected)
+
+        pickFilter("custard")
+        choose("今の設定で上書き", fromMenuOf: "preset.1")
+        XCTAssert(button("preset.1").label.contains("custard"))
+
+        app.terminate()
+        app.launch()
+        XCTAssert(button("preset.1").waitForExistence(timeout: 20))
+        XCTAssert(button("preset.0").label.contains("ichigo"))
+        XCTAssert(button("preset.1").isSelected)
+
+        button("tab.album").tap()
+        XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
+        button("album.photo.0").tap()
+        button("editor.presets").tap()
+        button("preset.0").tap()
+        XCTAssert(button("editor.save").isEnabled)
+        attachScreenshot("11-editor-presets")
+    }
+
+    private func pickFilter(_ id: String) {
+        button("panel.filters").tap()
+        let cell = button("filter.\(id)")
+        let row = app.scrollViews.firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        // 端の方にあるフィルターは、いったん先頭まで戻ってから順に探す。
+        for _ in 0..<4 where !isOnScreen(cell) { row.swipeRight() }
+        for _ in 0..<8 where !isOnScreen(cell) { row.swipeLeft(velocity: .slow) }
+        cell.tap()
+        button("panel.close").tap()
+        XCTAssert(button("preset.add").waitForExistence(timeout: 5))
+    }
+
+    private func isOnScreen(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        return app.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY))
+    }
+
+    private func choose(_ item: String, fromMenuOf identifier: String) {
+        button(identifier).press(forDuration: 1)
+        let action = app.buttons[item].firstMatch
+        XCTAssert(action.waitForExistence(timeout: 5))
+        if item == "今の設定で上書き" { attachScreenshot("12-preset-menu") }
+        action.tap()
+        XCTAssert(action.waitForNonExistence(timeout: 5))
+    }
+
     private func button(_ identifier: String) -> XCUIElement {
         app.buttons[identifier].firstMatch
     }

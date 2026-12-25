@@ -2,7 +2,7 @@ import SelcaEngine
 import SwiftUI
 
 extension Effect {
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
         case .soft: "ふんわり"
         case .glow: "にじみ"
@@ -57,7 +57,7 @@ struct FilterControls: View {
             look.intensity = 100
         } label: {
             ZStack(alignment: .bottom) {
-                if let image = thumbnails.images[key] {
+                if let image = thumbnails.images[Look(filterID: id)] {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Theme.surface
