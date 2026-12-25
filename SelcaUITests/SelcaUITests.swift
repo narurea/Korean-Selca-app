@@ -123,7 +123,10 @@ final class SelcaUITests: XCTestCase {
         button("tab.album").tap()
         XCTAssert(waitAllowingPhotoAccess(for: button("album.photo.0")))
         button("album.photo.0").tap()
+        // 写真を読み込むまでは、操作部を押せない。
+        XCTAssert(app.descendants(matching: .any)["editor.photo"].firstMatch.waitForExistence(timeout: 20))
         button("editor.presets").tap()
+        XCTAssert(button("preset.0").waitForExistence(timeout: 5))
         button("preset.0").tap()
         XCTAssert(button("editor.save").isEnabled)
         attachScreenshot("11-editor-presets")
