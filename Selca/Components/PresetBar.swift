@@ -34,69 +34,13 @@ struct PresetBar: View {
         }
         .frame(height: side)
         .animation(.easeOut(duration: 0.2), value: presets.list)
-        .sensoryFeedback(.selection, trigger: tapCount)
-        .sensoryFeedback(.success, trigger: presets.list)
+        .probeHaptics {
+            $0.sensoryFeedback(.selection, trigger: tapCount)
+                .sensoryFeedback(.success, trigger: presets.list)
+        }
     }
 
-    /// 調査用: 標準の「タップで実行、長押しでメニュー」の部品を使う形。
-    @ViewBuilder
     private func cell(_ preset: Look, index: Int) -> some View {
-        if CommandLine.arguments.contains("-presetMenu") {
-            menuCell(preset, index: index)
-        } else {
-            contextCell(preset, index: index)
-        }
-    }
-
-    private func menuCell(_ preset: Look, index: Int) -> some View {
-        let isSelected = look == preset
-        return Menu {
-            Button("今の設定で上書き", systemImage: "square.and.arrow.down") {
-                guard presets.list.replace(preset, with: look) else { return }
-                notify(Notice(title: "上書きしました", caption: "\(look.shortName)  \(look.summary)"))
-            }
-            .disabled(!presets.list.accepts(look))
-            Button("削除", systemImage: "trash", role: .destructive) {
-                presets.list.remove(preset)
-            }
-        } label: {
-            ZStack {
-                if let image = thumbnails.images[preset] {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Theme.surface
-                }
-                ZStack(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                    Text(verbatim: preset.shortName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 2)
-                        .padding(.bottom, 4)
-                }
-                .turnsWithDevice()
-            }
-            .frame(width: side, height: side)
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(Theme.accent, lineWidth: isSelected ? 2.5 : 0) }
-            .contentShape(shape)
-        } primaryAction: {
-            tapCount += 1
-            look = isSelected ? .original : preset
-            notify(Notice(title: look.shortName, caption: look.summary))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuOrder(.fixed)
-        .accessibilityLabel(Text(verbatim: "プリセット\(index + 1)、\(preset.shortName)"))
-        .accessibilityValue(Text(verbatim: preset.summary))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("preset.\(index)")
-    }
-
-    private func contextCell(_ preset: Look, index: Int) -> some View {
         let isSelected = look == preset
         return Button {
             tapCount += 1

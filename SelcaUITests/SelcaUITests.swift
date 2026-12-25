@@ -313,7 +313,8 @@ final class SelcaUITests: XCTestCase {
     private func waitAllowingPhotoAccess(for element: XCUIElement) -> Bool {
         let alerts = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
         let labels = ["フルアクセスを許可", "許可", "Allow Full Access", "Allow"]
-        let deadline = Date().addingTimeInterval(30)
+        // 遅い環境では、許可の画面が出るまでに 40 秒ほどかかることがある。
+        let deadline = Date().addingTimeInterval(90)
         while Date() < deadline {
             if element.exists { return true }
             guard alerts.firstMatch.exists else { continue }

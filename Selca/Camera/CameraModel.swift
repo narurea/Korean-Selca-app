@@ -28,7 +28,6 @@ final class CameraModel {
         let id = UUID()
         /// 作れなくても、保存できたことは伝える。
         let image: UIImage?
-        var probe = ""
         let isVideo: Bool
     }
 
@@ -76,6 +75,8 @@ final class CameraModel {
     private(set) var latestSaved: SavedItem?
     /// 画面の文字とアイコンを、持ち方に合わせて回す角度(時計回り、度)。
     private(set) var labelTilt = 0
+    /// 調査用: 最初の映像が届いたか。
+    private(set) var hasFrame = false
     var failure: Failure?
 
     let surface = PreviewSurface()
@@ -364,9 +365,8 @@ final class CameraModel {
         do {
             let (url, firstFrame) = try await recorder.finish()
             defer { try? FileManager.default.removeItem(at: url) }
-            let probe = await Self.probe(url)
             try await PhotoSaver.saveVideo(at: url)
-            latestSaved = SavedItem(image: await Self.thumbnail(of: firstFrame), probe: probe, isVideo: true)
+            latestSaved = SavedItem(image: await Self.thumbnail(of: firstFrame), isVideo: true)
         } catch VideoRecorder.Failure.empty {
             // 最初のコマが届く前に止めたので、残すものがない。
             failure = .tooShort
@@ -397,18 +397,6 @@ final class CameraModel {
         feed.setLight(isRecording && flash && position == .back)
     }
 
-    /// 調査用: 以前の方法で画像を作れるか。
-    private nonisolated static func probe(_ url: URL) async -> String {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.maximumSize = CGSize(width: 320, height: 320)
-        do {
-            _ = try await generator.image(at: .zero)
-            return "old way ok"
-        } catch {
-            return "old way failed: \(error as NSError)"
-        }
-    }
-
     private nonisolated static func thumbnail(of frame: CIImage?) async -> UIImage? {
         frame.flatMap { LookRenderer.shared.cgImage(from: $0.scaledDown(toFit: 320)) }.map { UIImage(cgImage: $0) }
     }
@@ -425,7 +413,10 @@ final class CameraModel {
         guard isActive else { return }
         let isFirst = latestFrame == nil
         latestFrame = frame
-        if isFirst { refreshThumbnails() }
+        if isFirst {
+            refreshThumbnails()
+            hasFrame = true
+        }
         surface.show(recorded ?? renderer.render(
             // 高画質の映像でも、画面に出す分は軽くする。
             frame.cropped(to: aspect).scaledDown(toFit: 1920, highQuality: false),
