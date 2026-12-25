@@ -17,6 +17,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     private let soundOutput = AVCaptureAudioDataOutput()
 
     // sessionQueue でのみ触る。
+    private var request = CaptureRequest.photo(silent: true, quality: .standard)
     private var input: AVCaptureDeviceInput?
     private var microphoneInput: AVCaptureDeviceInput?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
@@ -54,9 +55,20 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         await AVCaptureDevice.requestAccess(for: .audio)
     }
 
-    func start(position: CameraPosition) async throws {
+    func support(for position: CameraPosition) async -> CameraSupport {
+        guard let device = Self.device(for: position) else { return CameraSupport() }
+        return CameraSupport(formats: Self.formats(of: device).map { $0.info })
+    }
+
+    func start(position: CameraPosition, request: CaptureRequest) async throws {
         try await onSessionQueue { [self] in
-            try configure(position: position)
+            if input?.device.position == Self.devicePosition(position) {
+                try apply(request)
+            } else {
+                // 新しいカメラ向けの設定なので、いまのカメラには当てない。
+                self.request = request
+                try configure(position: position)
+            }
             if !session.isRunning {
                 // 離れている間に古くなったコマを、再開直後の写真に使わない。
                 lock.withLock { latestFrame = nil }
@@ -131,6 +143,20 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         }
     }
 
+    func setRequest(_ request: CaptureRequest) {
+        sessionQueue.async { [self] in try? apply(request) }
+    }
+
+    /// カメラがまだ決まっていなければ覚えておくだけにして、`configure` のときに使う。
+    private func apply(_ request: CaptureRequest) throws {
+        guard request != self.request else { return }
+        self.request = request
+        guard let device = input?.device else { return }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        try selectFormat(for: device)
+    }
+
     // MARK: - 動画
 
     func setMicrophone(_ isOn: Bool) {
@@ -142,6 +168,9 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
 
     func waitForSetup() async {
         try? await onSessionQueue {}
+        await withCheckedContinuation { continuation in
+            frameQueue.async { continuation.resume() }
+        }
     }
 
     private func addMicrophone() {
@@ -208,11 +237,7 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
     // MARK: - 準備
 
     private func configure(position: CameraPosition) throws {
-        let devicePosition: AVCaptureDevice.Position = position == .front ? .front : .back
-        guard input?.device.position != devicePosition else { return }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: devicePosition) else {
-            throw CameraError.unavailable
-        }
+        guard let device = Self.device(for: position) else { throw CameraError.unavailable }
         let newInput = try AVCaptureDeviceInput(device: device)
 
         session.beginConfiguration()
@@ -235,10 +260,18 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
             try addOutputs()
         }
         try selectFormat(for: device)
-        alignConnections(mirrored: devicePosition == .front)
+        alignConnections(mirrored: position == .front)
         observeRotation(of: device)
         // 切り替え直後に、前のカメラの映像が写真として保存されるのを防ぐ。
         lock.withLock { latestFrame = nil }
+    }
+
+    private static func devicePosition(_ position: CameraPosition) -> AVCaptureDevice.Position {
+        position == .front ? .front : .back
+    }
+
+    private static func device(for position: CameraPosition) -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: devicePosition(position))
     }
 
     private func addOutputs() throws {
@@ -253,33 +286,49 @@ final class CameraService: NSObject, CameraFeed, @unchecked Sendable {
         session.addOutput(photoOutput)
     }
 
-    /// 4:3 で横 1920 前後の映像を選ぶ。静音撮影の画質と、プレビューの軽さを両立する大きさ。
+    /// 頼まれた画質とコマ数に合う形式へ替える。倍率は保つ。
     private func selectFormat(for device: AVCaptureDevice) throws {
-        let candidates = device.formats.filter { format in
-            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let subtype = CMFormatDescriptionGetMediaSubType(format.formatDescription)
-            return size.width * 3 == size.height * 4
-                && (1280...2048).contains(size.width)
-                && subtype == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-                && format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }
-        }
-        let best = candidates.max { a, b in
-            let widthA = CMVideoFormatDescriptionGetDimensions(a.formatDescription).width
-            let widthB = CMVideoFormatDescriptionGetDimensions(b.formatDescription).width
-            if widthA != widthB { return widthA < widthB }
-            return Self.photoPixels(a) < Self.photoPixels(b)
-        }
-        guard let best else {
+        let formats = Self.formats(of: device)
+        guard let index = CameraSupport(formats: formats.map { $0.info }).bestIndex(for: request) else {
             session.sessionPreset = .photo
             return
         }
+        let format = formats[index].format
         try device.lockForConfiguration()
-        device.activeFormat = best
-        // 60fps まで出る形式でも、描画と録画が追いつく 30fps に抑える。
-        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-        device.unlockForConfiguration()
-        if let size = Self.photoDimensions(best) {
+        defer { device.unlockForConfiguration() }
+        // 形式を一度も指定していないと、いま同じ形式でも、セッションが後から別の形式に替えてしまう。
+        if device.activeFormat != format || session.sessionPreset != .inputPriority {
+            let zoom = device.videoZoomFactor
+            device.activeFormat = format
+            device.videoZoomFactor = min(zoom, device.maxAvailableVideoZoomFactor)
+            // 前の大きさのコマを、切り替え直後の写真に使わない。
+            lock.withLock { latestFrame = nil }
+        }
+        let duration = CMTime(value: 1, timescale: CMTimeScale(request.frameRate.rawValue))
+        // 前の設定と上下が逆転しないよう、いったん標準に戻してから決める。
+        device.activeVideoMinFrameDuration = .invalid
+        device.activeVideoMaxFrameDuration = .invalid
+        device.activeVideoMinFrameDuration = duration
+        if request.holdsFrameRate {
+            device.activeVideoMaxFrameDuration = duration
+        }
+        if let size = Self.photoDimensions(format) {
             photoOutput.maxPhotoDimensions = size
+        }
+    }
+
+    private static func formats(of device: AVCaptureDevice) -> [(format: AVCaptureDevice.Format, info: CameraFormat)] {
+        device.formats.compactMap { format in
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let subtype = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+            guard size.width * 3 == size.height * 4, subtype == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange else {
+                return nil
+            }
+            return (format, CameraFormat(
+                width: Int(size.width), height: Int(size.height),
+                frameRates: format.videoSupportedFrameRateRanges.map { $0.minFrameRate...$0.maxFrameRate },
+                photoPixels: photoPixels(format)
+            ))
         }
     }
 

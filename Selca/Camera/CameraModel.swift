@@ -37,8 +37,23 @@ final class CameraModel {
         }
     }
     var silent: Bool {
-        didSet { if silent != oldValue { save() } }
+        didSet {
+            guard silent != oldValue else { return }
+            save()
+            feed.setRequest(request)
+        }
     }
+    var silentPhotoQuality: SilentPhotoQuality {
+        didSet {
+            guard silentPhotoQuality != oldValue else { return }
+            save()
+            feed.setRequest(request)
+        }
+    }
+    /// 選んだ動画の設定。いまのカメラで使えないものは `videoFormat` で置き換える。
+    private var preferredVideo: VideoFormat
+    /// いまのカメラで選べる画質とコマ数。
+    private(set) var support = CameraSupport()
     private(set) var microphone: Bool
     private(set) var aspect: AspectRatio
     private(set) var position: CameraPosition
@@ -89,6 +104,8 @@ final class CameraModel {
         microphone = saved.microphone
         aspect = saved.aspect
         position = saved.position
+        silentPhotoQuality = saved.silentPhotoQuality
+        preferredVideo = saved.video
 
         let gate = FrameGate()
         let recorder = recorder
@@ -130,7 +147,8 @@ final class CameraModel {
         }
         guard permission == .granted, isActive else { return }
         do {
-            try await feed.start(position: position)
+            support = await feed.support(for: position)
+            try await feed.start(position: position, request: request)
             // 許可の確認や起動を待つ間に画面を離れていたら、カメラを止め直す。
             if isActive { refreshThumbnailsSoon() } else { feed.stop() }
             updateMicrophone()
@@ -151,20 +169,23 @@ final class CameraModel {
     func setMode(_ mode: Mode) {
         guard mode != self.mode else { return }
         self.mode = mode
+        feed.setRequest(request)
         updateMicrophone()
     }
 
     func flip() async {
         guard recording == .idle else { return }
-        let previous = position
+        let previous = (position, support)
         position = position.flipped
         do {
-            try await feed.start(position: position)
+            support = await feed.support(for: position)
+            try await feed.start(position: position, request: request)
             zoom = await feed.setZoom(1)
             refreshThumbnailsSoon()
             save()
         } catch {
-            position = previous
+            (position, support) = previous
+            feed.setRequest(request)
             failure = .camera
         }
     }
@@ -200,6 +221,33 @@ final class CameraModel {
         thumbnailTask = Task {
             guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
             refreshThumbnails()
+        }
+    }
+
+    // MARK: - 画質
+
+    /// 録画に使う設定。
+    var videoFormat: VideoFormat { support.resolve(preferredVideo) }
+
+    func setVideoQuality(_ quality: VideoQuality) {
+        setVideo(VideoFormat(quality: quality, frameRate: preferredVideo.frameRate))
+    }
+
+    func setFrameRate(_ rate: FrameRate) {
+        setVideo(VideoFormat(quality: preferredVideo.quality, frameRate: rate))
+    }
+
+    private func setVideo(_ format: VideoFormat) {
+        guard recording == .idle, format != preferredVideo else { return }
+        preferredVideo = format
+        save()
+        feed.setRequest(request)
+    }
+
+    private var request: CaptureRequest {
+        switch mode {
+        case .photo: .photo(silent: silent, quality: silentPhotoQuality)
+        case .video: .video(videoFormat)
         }
     }
 
@@ -292,7 +340,9 @@ final class CameraModel {
         }
         latestSaved = nil
         recordedSeconds = 0
-        recorder.start(aspect: aspect, uprightRotation: uprightRotation, expectsSound: usesMicrophone)
+        recorder.start(
+            aspect: aspect, uprightRotation: uprightRotation, format: videoFormat, expectsSound: usesMicrophone
+        )
         recording = .running
         updateLight()
         // 録画中に画面が自動で消えると、そこで録画が止まってしまう。
@@ -363,7 +413,11 @@ final class CameraModel {
         let isFirst = latestFrame == nil
         latestFrame = frame
         if isFirst { refreshThumbnails() }
-        surface.show(recorded ?? renderer.render(frame.cropped(to: aspect), with: look, grainOffset: .randomGrain()))
+        surface.show(recorded ?? renderer.render(
+            // 高画質の映像でも、画面に出す分は軽くする。
+            frame.cropped(to: aspect).scaledDown(toFit: 1920, highQuality: false),
+            with: look, grainOffset: .randomGrain()
+        ))
         guard isRecording else { return }
         let seconds = Int(recorder.seconds)
         if seconds != recordedSeconds { recordedSeconds = seconds }
@@ -372,7 +426,10 @@ final class CameraModel {
     }
 
     private func save() {
-        store.save(Preferences(look: look, silent: silent, microphone: microphone, aspect: aspect, position: position))
+        store.save(Preferences(
+            look: look, silent: silent, microphone: microphone, aspect: aspect, position: position,
+            silentPhotoQuality: silentPhotoQuality, video: preferredVideo
+        ))
     }
 }
 

@@ -8,6 +8,8 @@ struct Preferences: Codable, Equatable {
     var microphone = true
     var aspect = AspectRatio.portrait4x3
     var position = CameraPosition.front
+    var silentPhotoQuality = SilentPhotoQuality.standard
+    var video = VideoFormat()
 }
 
 extension Preferences {
@@ -20,6 +22,9 @@ extension Preferences {
         microphone = try saved.decodeIfPresent(Bool.self, forKey: .microphone) ?? microphone
         aspect = try saved.decodeIfPresent(AspectRatio.self, forKey: .aspect) ?? aspect
         position = try saved.decodeIfPresent(CameraPosition.self, forKey: .position) ?? position
+        silentPhotoQuality = try saved.decodeIfPresent(SilentPhotoQuality.self, forKey: .silentPhotoQuality)
+            ?? silentPhotoQuality
+        video = try saved.decodeIfPresent(VideoFormat.self, forKey: .video) ?? video
     }
 }
 

@@ -199,7 +199,8 @@ final class PreferenceStoreTests: XCTestCase {
         XCTAssertEqual(store.load(), Preferences())
 
         let saved = Preferences(
-            look: Look(filterID: "ichigo", intensity: 64), silent: false, microphone: false, aspect: .square, position: .back
+            look: Look(filterID: "ichigo", intensity: 64), silent: false, microphone: false, aspect: .square, position: .back,
+            silentPhotoQuality: .high, video: VideoFormat(quality: .uhd, frameRate: .fps24)
         )
         store.save(saved)
         XCTAssertEqual(store.load(), saved)
@@ -212,11 +213,14 @@ final class PreferenceStoreTests: XCTestCase {
                 Preferences(look: Look(filterID: "snow", intensity: 40), silent: false, aspect: .square, position: .back)
             )) as? [String: Any]
         )
-        XCTAssertNotNil(json.removeValue(forKey: "microphone"))
+        for key in ["microphone", "silentPhotoQuality", "video"] {
+            XCTAssertNotNil(json.removeValue(forKey: key), key)
+        }
         let restored = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(restored.look, Look(filterID: "snow", intensity: 40))
         XCTAssertEqual(restored.position, .back)
         XCTAssertFalse(restored.silent)
         XCTAssertTrue(restored.microphone)
+        XCTAssertEqual(restored.video, VideoFormat(quality: .fullHD, frameRate: .fps30))
     }
 }

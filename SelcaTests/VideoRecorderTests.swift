@@ -10,15 +10,17 @@ final class VideoRecorderTests: XCTestCase {
 
     /// 縦に持った映像の左上が、時計回り 90 度の動画では右上に来る。画面に返すコマは縦のまま。
     func testKeepsOrientationSizeAndSound() async throws {
-        recorder.start(aspect: .portrait16x9, uprightRotation: 90, expectsSound: true)
+        recorder.start(
+            aspect: .portrait16x9, uprightRotation: 90, format: VideoFormat(quality: .hd), expectsSound: true
+        )
         let preview = try XCTUnwrap(record(frames: 30, sound: true))
-        XCTAssertEqual(preview.extent.size, CGSize(width: 270, height: 480))
+        XCTAssertEqual(preview.extent.size, CGSize(width: 720, height: 1280))
         XCTAssertGreaterThan(try color(of: preview, at: CGPoint(x: 0.05, y: 0.05)).b, 0.6)
 
         let video = try await finish()
         let tracks = try await video.loadTracks(withMediaType: .video)
         let size = try await tracks[0].load(.naturalSize)
-        XCTAssertEqual(size, CGSize(width: 480, height: 270))
+        XCTAssertEqual(size, CGSize(width: 1280, height: 720))
         let seconds = try await video.load(.duration).seconds
         XCTAssertEqual(seconds, 1, accuracy: 0.4)
         let sounds = try await video.loadTracks(withMediaType: .audio)
@@ -28,6 +30,42 @@ final class VideoRecorderTests: XCTestCase {
         XCTAssertGreaterThan(try color(of: frame, at: CGPoint(x: 0.95, y: 0.05)).b, 0.6)
         XCTAssertGreaterThan(try color(of: frame, at: CGPoint(x: 0.05, y: 0.05)).r, 0.8)
         XCTAssertGreaterThan(try color(of: frame, at: CGPoint(x: 0.95, y: 0.95)).r, 0.8)
+    }
+
+    /// カメラの映像の大きさによらず、選んだ画質の大きさで残る。4K だけ HEVC。
+    func testSavesInChosenQuality() async throws {
+        let expected: [(VideoQuality, CGSize, FourCharCode)] = [
+            (.hd, CGSize(width: 960, height: 1280), kCMVideoCodecType_H264),
+            (.fullHD, CGSize(width: 1440, height: 1920), kCMVideoCodecType_H264),
+            (.uhd, CGSize(width: 2160, height: 2880), kCMVideoCodecType_HEVC),
+        ]
+        for (quality, size, codec) in expected {
+            recorder.start(
+                aspect: .portrait4x3, uprightRotation: 0, format: VideoFormat(quality: quality), expectsSound: false
+            )
+            record(frames: 8)
+            let video = try await finish()
+            let track = try await video.loadTracks(withMediaType: .video)[0]
+            let (naturalSize, formats) = try await track.load(.naturalSize, .formatDescriptions)
+            XCTAssertEqual(naturalSize, size)
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(formats[0]), codec)
+            // 端まで絵が入っていて、色も変わらない。
+            let frame = try await self.frame(of: video, at: 0.1)
+            for x in [0.01, 0.99] {
+                let edge = try color(of: frame, at: CGPoint(x: x, y: 0.98))
+                XCTAssertEqual(edge.r, 0.87, accuracy: 0.03, "\(quality)")
+                XCTAssertEqual(edge.b, 0.58, accuracy: 0.03, "\(quality)")
+            }
+        }
+    }
+
+    func testKeepsSixtyFramesPerSecond() async throws {
+        recorder.start(
+            aspect: .square, uprightRotation: 0, format: VideoFormat(quality: .hd, frameRate: .fps60), expectsSound: false
+        )
+        record(frames: 60, framesPerSecond: 60)
+        let rate = try await finish().loadTracks(withMediaType: .video)[0].load(.nominalFrameRate)
+        XCTAssertEqual(rate, 60, accuracy: 3)
     }
 
     /// 動画の色が、写真で保存したときの色と揃うこと。
@@ -100,14 +138,14 @@ final class VideoRecorderTests: XCTestCase {
 
     /// 本物のカメラと同じ間隔で流す。
     @discardableResult
-    private func record(frames: Int, sound: Bool = false, channels: Int = 1) -> CIImage? {
+    private func record(frames: Int, sound: Bool = false, channels: Int = 1, framesPerSecond: Int32 = 30) -> CIImage? {
         var last: CIImage?
         for _ in 0..<frames {
             if sound, let tone = SimulatedCamera.tone(from: clock, seconds: 1.0 / 30, channels: channels) {
                 recorder.append(sound: tone)
             }
             last = recorder.append(scene, at: clock) ?? last
-            clock = clock + CMTime(value: 1, timescale: 30)
+            clock = clock + CMTime(value: 1, timescale: framesPerSecond)
             Thread.sleep(forTimeInterval: 1.0 / 30)
         }
         return last

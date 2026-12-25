@@ -224,3 +224,75 @@ final class CaptureGeometryTests: XCTestCase {
         XCTAssertEqual(AspectRatio.portrait16x9.next, .portrait4x3)
     }
 }
+
+final class CaptureSettingsTests: XCTestCase {
+    /// 4K は 30fps まで、フルHD は 60fps まで出せるカメラ。
+    private let camera = CameraSupport(formats: [
+        CameraFormat(width: 640, height: 480, frameRates: [1...60], photoPixels: 12_000_000),
+        CameraFormat(width: 1440, height: 1080, frameRates: [1...60], photoPixels: 3_000_000),
+        CameraFormat(width: 1920, height: 1440, frameRates: [1...60], photoPixels: 3_000_000),
+        CameraFormat(width: 1920, height: 1440, frameRates: [1...30], photoPixels: 12_000_000),
+        CameraFormat(width: 4032, height: 3024, frameRates: [1...30], photoPixels: 12_000_000),
+    ])
+
+    func testVideoSize() {
+        let sizes = VideoQuality.allCases.map { quality in
+            AspectRatio.allCases.map { quality.size(for: $0) }.map { "\($0.width)x\($0.height)" }
+        }
+        XCTAssertEqual(sizes, [
+            ["960x1280", "960x960", "720x1280"],
+            ["1440x1920", "1440x1440", "1080x1920"],
+            ["2160x2880", "2160x2160", "2160x3840"],
+        ])
+    }
+
+    func testPicksLightestFormatThatFits() {
+        XCTAssertEqual(camera.bestIndex(for: .photo(silent: true, quality: .standard)), 3)
+        XCTAssertEqual(camera.bestIndex(for: .photo(silent: true, quality: .high)), 4)
+        XCTAssertEqual(camera.bestIndex(for: .photo(silent: false, quality: .high)), 3)
+        XCTAssertEqual(camera.bestIndex(for: .video(VideoFormat(quality: .fullHD, frameRate: .fps60))), 2)
+        XCTAssertEqual(camera.bestIndex(for: .video(VideoFormat(quality: .uhd, frameRate: .fps24))), 4)
+    }
+
+    func testFallsBackToWhatCameraSupports() {
+        XCTAssertFalse(camera.supports(VideoFormat(quality: .uhd, frameRate: .fps60)))
+        XCTAssertEqual(
+            camera.resolve(VideoFormat(quality: .uhd, frameRate: .fps60)), VideoFormat(quality: .uhd, frameRate: .fps30)
+        )
+        let small = CameraSupport(formats: [
+            CameraFormat(width: 1920, height: 1440, frameRates: [1...60], photoPixels: 7_000_000),
+        ])
+        XCTAssertFalse(small.supports(.uhd))
+        XCTAssertFalse(small.hasHighSilentPhoto)
+        XCTAssertEqual(
+            small.resolve(VideoFormat(quality: .uhd, frameRate: .fps60)), VideoFormat(quality: .fullHD, frameRate: .fps60)
+        )
+        XCTAssertEqual(CameraSupport().resolve(VideoFormat(quality: .uhd, frameRate: .fps60)), VideoFormat())
+    }
+
+    func testSilentPhotoSize() throws {
+        XCTAssert(camera.hasHighSilentPhoto)
+        let standard = try XCTUnwrap(camera.silentPhotoSize(.standard, aspect: .portrait4x3))
+        XCTAssertEqual([standard.width, standard.height], [1440, 1920])
+        let high = try XCTUnwrap(camera.silentPhotoSize(.high, aspect: .square))
+        XCTAssertEqual([high.width, high.height], [3024, 3024])
+    }
+
+    func testVideoCapacityGrowsWithQualityAndFrameRate() {
+        XCTAssertEqual(VideoFormat().megabytesPerMinute(for: .portrait4x3), 125)
+        for aspect in AspectRatio.allCases {
+            for rate in FrameRate.allCases {
+                let sizes = VideoQuality.allCases.map {
+                    VideoFormat(quality: $0, frameRate: rate).bitsPerSecond(for: aspect)
+                }
+                XCTAssertEqual(sizes, sizes.sorted())
+            }
+            for quality in VideoQuality.allCases {
+                let sizes = FrameRate.allCases.map {
+                    VideoFormat(quality: quality, frameRate: $0).bitsPerSecond(for: aspect)
+                }
+                XCTAssertEqual(sizes, sizes.sorted())
+            }
+        }
+    }
+}

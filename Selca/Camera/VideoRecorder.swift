@@ -29,21 +29,22 @@ final class VideoRecorder: @unchecked Sendable {
         lock.withLock { self.look = look }
     }
 
-    /// 比率と向きは、録り始めたときのまま変えない。
-    func start(aspect: AspectRatio, uprightRotation: Int, expectsSound: Bool) {
+    /// 画質、比率、向きは、録り始めたときのまま変えない。
+    func start(aspect: AspectRatio, uprightRotation: Int, format: VideoFormat = VideoFormat(), expectsSound: Bool) {
         lock.withLock {
-            take = Take(aspect: aspect, uprightRotation: uprightRotation, expectsSound: expectsSound)
+            take = Take(aspect: aspect, uprightRotation: uprightRotation, format: format, expectsSound: expectsSound)
         }
     }
 
     /// 録画中なら、録画したコマを画面に出す向きで返す。
     func append(_ frame: CIImage, at time: CMTime) -> CIImage? {
         let ready = lock.withLock { () -> (Take, Look)? in
-            guard let take = self.take, prepare(take, for: frame, at: time) else { return nil }
+            guard let take = self.take, prepare(take, at: time) else { return nil }
             return (take, self.look)
         }
         guard let (take, look) = ready, let buffer = take.makeBuffer() else { return nil }
-        let finished = renderer.render(frame.cropped(to: take.aspect), with: look, grainOffset: .randomGrain())
+        let framed = frame.cropped(to: take.aspect).resized(to: take.uprightSize)
+        let finished = renderer.render(framed, with: look, grainOffset: .randomGrain())
         guard renderer.draw(finished.rotatedClockwise(degrees: take.uprightRotation), to: buffer) else { return nil }
         lock.withLock {
             // 描いている間に録画が終わっていたら、書き足さない。
@@ -71,7 +72,7 @@ final class VideoRecorder: @unchecked Sendable {
     }
 
     /// 書き出しの用意には時間がかかるので、用意に使ったコマは録らず、次のコマから録る。
-    private func prepare(_ take: Take, for frame: CIImage, at time: CMTime) -> Bool {
+    private func prepare(_ take: Take, at time: CMTime) -> Bool {
         if take.isOpen { return !take.hasFailed }
         guard !take.hasFailed else { return false }
 
@@ -85,8 +86,7 @@ final class VideoRecorder: @unchecked Sendable {
                 return false
             }
         }
-        let size = frame.cropped(to: take.aspect).rotatedClockwise(degrees: take.uprightRotation).extent.size
-        take.open(size: size, soundFormat: soundFormat)
+        take.open(soundFormat: soundFormat)
         return false
     }
 }
@@ -95,7 +95,10 @@ final class VideoRecorder: @unchecked Sendable {
 private final class Take {
     let aspect: AspectRatio
     let uprightRotation: Int
+    let format: VideoFormat
     let expectsSound: Bool
+    /// 縦に持ったときの大きさ。保存するときは `uprightRotation` だけ回す。
+    let uprightSize: CGSize
     var requestedAt: CMTime?
     private(set) var hasFailed = false
 
@@ -107,10 +110,13 @@ private final class Take {
     private var startedAt: CMTime?
     private var lastTime: CMTime?
 
-    init(aspect: AspectRatio, uprightRotation: Int, expectsSound: Bool) {
+    init(aspect: AspectRatio, uprightRotation: Int, format: VideoFormat, expectsSound: Bool) {
         self.aspect = aspect
         self.uprightRotation = uprightRotation
+        self.format = format
         self.expectsSound = expectsSound
+        let size = format.quality.size(for: aspect)
+        uprightSize = CGSize(width: size.width, height: size.height)
     }
 
     var isOpen: Bool { writer != nil }
@@ -120,13 +126,13 @@ private final class Take {
         return (lastTime - startedAt).seconds
     }
 
-    func open(size: CGSize, soundFormat: CMFormatDescription?) {
-        // 動画の縦横は偶数でないと書き出せない。
-        let width = Int(size.width) / 2 * 2
-        let height = Int(size.height) / 2 * 2
+    func open(soundFormat: CMFormatDescription?) {
+        let isSideways = uprightRotation % 180 != 0
+        let width = Int(isSideways ? uprightSize.height : uprightSize.width)
+        let height = Int(isSideways ? uprightSize.width : uprightSize.height)
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            let video = AVAssetWriterInput(mediaType: .video, outputSettings: Self.videoSettings(width: width, height: height))
+            let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(width: width, height: height))
             video.expectsMediaDataInRealTime = true
             adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -198,10 +204,17 @@ private final class Take {
         return url
     }
 
-    /// どの端末やサービスでも再生しやすい H.264 にする。1440 × 1920 で 1 分あたり約 125MB。
-    private static func videoSettings(width: Int, height: Int) -> [String: Any] {
-        [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+    /// 4K のほかは、どの端末やサービスでも再生しやすい H.264 にする。
+    private func videoSettings(width: Int, height: Int) -> [String: Any] {
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: format.bitsPerSecond(for: aspect),
+            AVVideoExpectedSourceFrameRateKey: format.frameRate.rawValue,
+        ]
+        if !format.quality.usesHEVC {
+            compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        }
+        return [
+            AVVideoCodecKey: format.quality.usesHEVC ? AVVideoCodecType.hevc : .h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoColorPropertiesKey: [
@@ -209,11 +222,7 @@ private final class Take {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: width * height * 6,
-                AVVideoExpectedSourceFrameRateKey: 30,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ],
+            AVVideoCompressionPropertiesKey: compression,
         ]
     }
 

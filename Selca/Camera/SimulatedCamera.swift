@@ -1,6 +1,7 @@
 #if targetEnvironment(simulator)
 import CoreImage
 import CoreMedia
+import SelcaEngine
 import UIKit
 
 /// シミュレータにはカメラがないので、描いた部屋の絵を映像の代わりに、440Hz の音をマイクの代わりに流す。持ち方はシミュレータの向きに従う。
@@ -14,6 +15,15 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var scene: CIImage?
     private var zoom: CGFloat = 1
+    private var position = CameraPosition.front
+
+    /// 前後のカメラで選べるものが違う機種をまねる。
+    private static func support(for position: CameraPosition) -> CameraSupport {
+        CameraSupport(formats: [
+            CameraFormat(width: 1920, height: 1440, frameRates: [1...60], photoPixels: 12_000_000),
+            CameraFormat(width: 4032, height: 3024, frameRates: [position == .front ? 1...30 : 1...60], photoPixels: 12_000_000),
+        ])
+    }
 
     func setHandlers(_ handlers: CameraHandlers) {
         lock.withLock { self.handlers = handlers }
@@ -54,8 +64,17 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
     func waitForSetup() async {}
     func setLight(_ isOn: Bool) {}
 
-    func start(position: CameraPosition) async throws {
-        let scene = Self.drawScene(position: position)
+    func support(for position: CameraPosition) async -> CameraSupport { Self.support(for: position) }
+
+    func setRequest(_ request: CaptureRequest) {
+        let position = lock.withLock { self.position }
+        let scene = Self.drawScene(position: position, request: request)
+        lock.withLock { self.scene = scene }
+    }
+
+    func start(position: CameraPosition, request: CaptureRequest) async throws {
+        lock.withLock { self.position = position }
+        setRequest(request)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in
@@ -71,7 +90,6 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
             }
         }
         lock.withLock {
-            self.scene = scene
             self.timer?.cancel()
             self.timer = timer
         }
@@ -149,10 +167,10 @@ final class SimulatedCamera: CameraFeed, @unchecked Sendable {
         return buffer
     }
 
-    private static func drawScene(position: CameraPosition) -> CIImage? {
+    private static func drawScene(position: CameraPosition, request: CaptureRequest) -> CIImage? {
         let size = CGSize(width: 1440, height: 1920)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = support(for: position).bestIndex(for: request) == 1 ? 2.1 : 1
         format.opaque = true
         format.preferredRange = .standard
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in

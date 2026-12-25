@@ -32,16 +32,25 @@ extension CIImage {
     }
 
     /// 長辺が `maxSide` に収まるよう縮小する。拡大はしない。
-    func scaledDown(toFit maxSide: CGFloat) -> CIImage {
+    func scaledDown(toFit maxSide: CGFloat, highQuality: Bool = true) -> CIImage {
         let scale = min(maxSide / max(extent.width, extent.height), 1)
         guard scale < 1 else { return self }
-        let scaled = transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true)
+        let scaled = transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: highQuality)
         // 端数の画素は半透明になるので切り落とす。
         let size = CGSize(
             width: max(scaled.extent.width.rounded(.down), 1),
             height: max(scaled.extent.height.rounded(.down), 1)
         )
         return scaled.cropped(to: CGRect(origin: scaled.extent.origin, size: size)).movedToOrigin
+    }
+
+    /// ちょうど `size` の大きさにする。毎コマ使えるよう、軽い方法で縮める。
+    func resized(to size: CGSize) -> CIImage {
+        guard extent.size != size else { return self }
+        return movedToOrigin
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: size.width / extent.width, y: size.height / extent.height))
+            .cropped(to: CGRect(origin: .zero, size: size))
     }
 
     /// 中央の正方形を、一辺 `side` に縮小する。

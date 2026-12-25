@@ -15,6 +15,7 @@ struct CameraView: View {
     @State private var notice: Notice?
     @State private var pinchStart: CGFloat?
     @State private var focusPoint: CGPoint?
+    @State private var showsSettings = false
     @State private var holdTask: Task<Void, Never>?
     /// 長押しで録画を始めた後、まだ指を離していない間 true。
     @State private var isHoldingShutter = false
@@ -51,6 +52,7 @@ struct CameraView: View {
         }
         .onDisappear { model.stop() }
         .alert(item: $model.failure, content: alert)
+        .sheet(isPresented: $showsSettings) { CameraSettingsView(model: model) }
     }
 
     // MARK: - 映像
@@ -62,6 +64,7 @@ struct CameraView: View {
             .overlay(alignment: .top) { topBar }
             .overlay(alignment: .bottom) { zoomLabel }
             .overlay(alignment: .bottomLeading) { savedItem }
+            .overlay(alignment: .bottomTrailing) { settingsButton }
             .aspectRatio(model.aspect.widthOverHeight, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -218,6 +221,17 @@ struct CameraView: View {
         .accessibilityLabel("ズーム")
         .accessibilityValue(Text(Double(model.zoom), format: .number.precision(.fractionLength(0...1))))
         .accessibilityHint("タップで1倍に戻します")
+    }
+
+    private var settingsButton: some View {
+        Button { showsSettings = true } label: {
+            OverlayButtonLabel(systemImage: "gearshape.fill")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("画質の設定")
+        .accessibilityIdentifier("camera.settings")
+        .hiddenInPlace(model.recording != .idle)
+        .padding(12)
     }
 
     @ViewBuilder

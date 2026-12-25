@@ -1,5 +1,6 @@
 import CoreImage
 import CoreMedia
+import SelcaEngine
 
 enum CameraPosition: String, Codable, Sendable {
     case front
@@ -37,12 +38,16 @@ protocol CameraFeed: AnyObject, Sendable {
     func setHandlers(_ handlers: CameraHandlers)
     func requestAccess() async -> Bool
     func requestMicrophoneAccess() async -> Bool
-    func start(position: CameraPosition) async throws
+    /// そのカメラで選べる画質とコマ数。
+    func support(for position: CameraPosition) async -> CameraSupport
+    func start(position: CameraPosition, request: CaptureRequest) async throws
     func stop()
     /// 静音のときは映像の 1 コマを使うので、シャッター音が鳴らない。
     func capture(silent: Bool, flash: Bool) async throws -> CameraShot
+    /// 映像の大きさとコマ数を替える。替わる間、映像が一瞬止まる。
+    func setRequest(_ request: CaptureRequest)
     func setMicrophone(_ isOn: Bool)
-    /// 先に頼んだ切り替えが終わるまで待つ。
+    /// 先に頼んだ切り替えが終わり、前の設定の映像が届かなくなるまで待つ。
     func waitForSetup() async
     /// 録画中に背面のライトを点ける。
     func setLight(_ isOn: Bool)

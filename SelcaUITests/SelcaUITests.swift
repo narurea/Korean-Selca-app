@@ -212,6 +212,55 @@ final class SelcaUITests: XCTestCase {
         XCTAssertEqual(saved.label, "保存した動画をアルバムで見る")
     }
 
+    /// 画質とコマ数を選べて、使えない組み合わせは選べず、次に開いても残っている。
+    func testChangeQuality() {
+        launchWithDefaultSettings()
+        XCTAssert(button("camera.settings").waitForExistence(timeout: 20))
+        button("camera.settings").tap()
+        XCTAssert(button("settings.video.uhd").waitForExistence(timeout: 5))
+        XCTAssert(button("settings.video.fullHD").isSelected)
+        XCTAssert(button("settings.fps.30").isSelected)
+        XCTAssert(button("settings.photo.standard").isSelected)
+        attachScreenshot("20-settings")
+
+        // 前面のカメラの 4K は 30fps まで。フルHD に戻せば、選んでおいた 60fps になる。
+        button("settings.fps.60").tap()
+        button("settings.video.uhd").tap()
+        XCTAssert(button("settings.video.uhd").isSelected)
+        XCTAssert(button("settings.fps.30").isSelected)
+        XCTAssertFalse(button("settings.fps.60").isEnabled)
+        XCTAssert(app.staticTexts["settings.video.summary"].label.hasPrefix("2160 × 2880・30fps"))
+        button("settings.photo.high").tap()
+        XCTAssert(app.staticTexts["settings.photo.summary"].label.hasPrefix("3024 × 4032・約1200万画素"))
+        attachScreenshot("21-settings-4k")
+        button("settings.video.fullHD").tap()
+        XCTAssert(button("settings.fps.60").isSelected)
+        button("settings.done").tap()
+
+        relaunch()
+        XCTAssert(button("camera.settings").waitForExistence(timeout: 20))
+        button("camera.settings").tap()
+        XCTAssert(button("settings.fps.60").waitForExistence(timeout: 5))
+        XCTAssert(button("settings.fps.60").isSelected)
+        XCTAssert(button("settings.photo.high").isSelected)
+        button("settings.done").tap()
+
+        // 選んだ画質のまま、写真も動画も撮れる。
+        let shutter = button("camera.shutter"), saved = button("camera.saved")
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: saved))
+        XCTAssertEqual(saved.label, "保存した写真をアルバムで見る")
+        attachScreenshot("22-high-quality-photo")
+        XCTAssert(saved.waitForNonExistence(timeout: 10))
+        shutter.press(forDuration: 1.5)
+        XCTAssert(app.descendants(matching: .any)["camera.timer"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(button("camera.settings").exists)
+        sleep(1)
+        shutter.tap()
+        XCTAssert(waitAllowingPhotoAccess(for: saved))
+        XCTAssertEqual(saved.label, "保存した動画をアルバムで見る")
+    }
+
     /// アルバムの中でいちばん新しい写真(photo)か動画(video)。
     private func latest(_ kind: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "album.\(kind).")).firstMatch
@@ -272,6 +321,8 @@ final class SelcaUITests: XCTestCase {
                 alerts.buttons[label].firstMatch.tap()
             }
         }
+        // 遅い環境でだけ起きる失敗の原因を、ログから追えるようにする。
+        print("TIMED OUT WAITING FOR \(element)\n\(app.debugDescription)")
         return false
     }
 
