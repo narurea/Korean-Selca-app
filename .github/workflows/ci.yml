@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Filter engine
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path Packages/SelcaEngine
+
+  app:
+    name: iOS app
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick a simulator
+        run: |
+          xcodebuild -version
+          id=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | contains("iOS")) | {os: .key, device: .value[]}
+             | select(.device.name | startswith("iPhone"))] | sort_by(.os) | last | .device.udid')
+          echo "SIMULATOR_ID=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Selca.xcodeproj -scheme Selca \
+            -destination "id=$SIMULATOR_ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Test
+        run: |
+          xcodebuild test-without-building -project Selca.xcodeproj -scheme Selca \
+            -destination "id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath build/Selca.xcresult
+      - name: Export screenshots
+        if: ${{ !cancelled() }}
+        run: xcrun xcresulttool export attachments --path build/Selca.xcresult --output-path build/screenshots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
